@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kinokiln</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="dot" id="conn" title="connecting"></span>
+      <h1>Kinokiln</h1>
+    </div>
+    <div class="chips" id="status"></div>
+  </header>
+
+  <div class="layout">
+    <aside class="jobs">
+      <div class="section-head">
+        <h2>Jobs</h2>
+        <span class="muted" id="job-count"></span>
+      </div>
+      <ol id="jobs" class="job-list"></ol>
+    </aside>
+
+    <main class="library">
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="Search prompts, titles, tags" autocomplete="off">
+        <div class="seg" id="kind" role="tablist">
+          <button data-kind="" class="on">All</button>
+          <button data-kind="image">Images</button>
+          <button data-kind="video">Video</button>
+          <button data-kind="audio">Audio</button>
+        </div>
+      </div>
+      <div id="grid" class="grid"></div>
+      <p id="empty" class="empty" hidden>
+        Nothing here yet. Ask Claude Code to generate something, for example
+        <q>generate a cinematic photo of a lighthouse at dusk</q>.
+      </p>
+    </main>
+  </div>
+
+  <dialog id="detail">
+    <div class="detail">
+      <div class="stage" id="d-stage"></div>
+      <section class="meta">
+        <div class="meta-head">
+          <span class="mono muted" id="d-id"></span>
+          <button class="icon" id="d-close" aria-label="Close">✕</button>
+        </div>
+        <p class="prompt" id="d-prompt"></p>
+        <dl id="d-facts"></dl>
+        <div class="rating" id="d-rating" aria-label="Rating"></div>
+        <div class="row">
+          <button id="d-copy">Copy path</button>
+          <a id="d-open" target="_blank" rel="noopener">Open file</a>
+        </div>
+        <div id="d-lineage"></div>
+        <details>
+          <summary>Generation parameters</summary>
+          <pre id="d-params"></pre>
+        </details>
+      </section>
+    </div>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>

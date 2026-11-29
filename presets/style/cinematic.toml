@@ -1,0 +1,5 @@
+id = "cinematic"
+name = "Cinematic still"
+description = "Film-like frame: anamorphic lens feel, motivated lighting, shallow depth of field, graded colour."
+prompt_suffix = "cinematic film still, anamorphic lens, shallow depth of field, motivated practical lighting, subtle film grain, rich colour grade"
+applies_to = ["t2i", "edit"]

@@ -1,0 +1,30 @@
+id = "z-image-turbo"
+name = "Z-Image Turbo (8-bit)"
+family = "mflux"
+modality = "image"
+tasks = ["t2i"]
+features = ["lora"]
+license = "Apache-2.0"
+license_url = "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo"
+commercial_ok = true
+# Measured on the M4 Max: 11.8 GB peak at 1024x1024, 9 steps.
+peak_memory_gb = 12.0
+priority = 20
+impl = "kinokiln_worker.engines.mflux_image:ZImageTurboEngine"
+notes = "Fast photoreal text-to-image, strong prompt following and in-image text. Guidance-distilled: negative prompts are ignored."
+
+[[weights]]
+repo = "Tongyi-MAI/Z-Image-Turbo"
+size_gb = 32.8
+
+[mflux]
+variant = "z_image_turbo"
+quantize = 8
+
+[defaults]
+steps = 9
+
+[limits]
+max_width = 2048
+max_height = 2048
+multiple_of = 16

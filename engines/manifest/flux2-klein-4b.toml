@@ -1,0 +1,32 @@
+id = "flux2-klein-4b"
+name = "FLUX.2 klein 4B (8-bit)"
+family = "mflux"
+modality = "image"
+tasks = ["t2i", "edit"]
+features = ["reference_image", "lora"]
+license = "Apache-2.0"
+license_url = "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B"
+commercial_ok = true
+# Measured: 9.7 GB editing at 1024x1024, 10.1 GB with one reference image.
+peak_memory_gb = 10.5
+# Below z-image-turbo for plain text-to-image; the default for editing and references.
+priority = 10
+impl = "kinokiln_worker.engines.mflux_image:Flux2KleinEngine"
+notes = "Instruction editing and multi-image reference conditioning (keep a character, product or outfit consistent). 4 steps."
+
+[[weights]]
+repo = "black-forest-labs/FLUX.2-klein-4B"
+size_gb = 16.0
+
+[mflux]
+variant = "flux2_klein_4b"
+quantize = 8
+
+[defaults]
+steps = 4
+guidance = 1.0
+
+[limits]
+max_width = 2048
+max_height = 2048
+multiple_of = 16

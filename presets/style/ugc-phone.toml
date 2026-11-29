@@ -1,0 +1,5 @@
+id = "ugc-phone"
+name = "UGC phone shot"
+description = "Authentic user-generated look: handheld smartphone photo, everyday setting, natural imperfections."
+prompt_suffix = "candid smartphone photo, handheld, natural everyday setting, available light, slightly imperfect framing, authentic user-generated content look"
+applies_to = ["t2i", "edit"]

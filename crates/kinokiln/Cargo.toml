@@ -1,0 +1,32 @@
+[package]
+name = "kinokiln"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+axum = "0.8.9"
+base64 = "0.23.1"
+clap = { version = "4.6.10", features = ["derive"] }
+fast_image_resize = { version = "6.2.0", features = ["image"] }
+futures = "0.3.34"
+hex = "0.4.3"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+libc = "0.2.191"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+rmcp = { version = "3.12.0", features = ["server", "transport-io", "macros"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.2"
+tokio = { version = "1.54.1", features = ["full"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
+toml = "1.2.3"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+ulid = "3.0.0"
+
+[dev-dependencies]
+rmcp = { version = "3.12.0", features = ["client", "server", "macros"] }
+tempfile = "3.27.0"

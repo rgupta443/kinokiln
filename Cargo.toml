@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+members = ["crates/kinokiln"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+
+# Image decode/resize is painfully slow unoptimised; keep dependencies fast in dev builds.
+[profile.dev.package."*"]
+opt-level = 2

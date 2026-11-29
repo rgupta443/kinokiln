@@ -1,0 +1,528 @@
+//! End-to-end: a real daemon on a temporary home, real Python workers (the `fake` engine),
+//! and the MCP server driven by an in-process MCP client.
+//!
+//! Needs the worker environment (`kinokiln setup`, i.e. `uv sync` in `engines/`); the
+//! daemon creates it on first use if missing.
+
+use std::time::{Duration, Instant};
+
+use rmcp::ServiceExt;
+use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
+use serde_json::{Value, json};
+use kinokiln::client::DaemonClient;
+use kinokiln::config::Config;
+use kinokiln::daemon::{self, DaemonHandle};
+use kinokiln::mcp::KinokilnMcp;
+use kinokiln::paths::{Paths, repo_root};
+
+struct Env {
+    _home: tempfile::TempDir,
+    paths: Paths,
+    daemon: DaemonHandle,
+    client: DaemonClient,
+}
+
+async fn env() -> Env {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::new(home.path(), repo_root());
+    let cfg = Config {
+        port: 0,
+        cancel_grace_s: 2,
+        ..Config::default()
+    };
+    let daemon = daemon::start(paths.clone(), cfg).await.unwrap();
+    let client = DaemonClient::connect(&paths, false).await.unwrap();
+    Env {
+        _home: home,
+        paths,
+        daemon,
+        client,
+    }
+}
+
+async fn submit(c: &DaemonClient, body: Value) -> String {
+    let v = c.post_value("/api/jobs", &body).await.unwrap();
+    v["job"]["id"].as_str().unwrap().to_string()
+}
+
+async fn job(c: &DaemonClient, id: &str) -> Value {
+    c.get_value(&format!("/api/jobs/{id}")).await.unwrap()["job"].clone()
+}
+
+async fn wait_status(c: &DaemonClient, id: &str, want: &[&str], timeout: Duration) -> Value {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let j = job(c, id).await;
+        if want.contains(&j["status"].as_str().unwrap()) {
+            return j;
+        }
+        assert!(Instant::now() < deadline, "job {id} stuck in {j}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn fake(prompt: &str, extra: Value) -> Value {
+    let mut params =
+        json!({ "prompt": prompt, "width": 320, "height": 192, "steps": 3, "step_delay": 0.0 });
+    params
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    json!({ "kind": "image.generate", "engine": "fake", "params": params })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn generate_ingests_asset_with_thumbs_and_sidecar() {
+    let e = env().await;
+    let id = submit(
+        &e.client,
+        fake("a lighthouse", json!({ "seed": 5, "style": "cinematic" })),
+    )
+    .await;
+    let j = wait_status(
+        &e.client,
+        &id,
+        &["succeeded", "failed"],
+        Duration::from_secs(60),
+    )
+    .await;
+    assert_eq!(j["status"], "succeeded", "{j}");
+    assert!(
+        j["load_s"].as_f64().is_some(),
+        "first job records model load time"
+    );
+    assert!(j["peak_memory_gb"].as_f64().unwrap() > 0.0);
+    // The style was applied, the original prompt kept, the seed fixed.
+    assert!(
+        j["params"]["prompt"]
+            .as_str()
+            .unwrap()
+            .starts_with("a lighthouse, cinematic film still")
+    );
+    assert_eq!(j["params"]["prompt_original"], "a lighthouse");
+    assert_eq!(j["params"]["seed"], 5);
+
+    let a = &j["assets"][0];
+    for key in ["path", "thumb", "preview"] {
+        let p = a[key].as_str().unwrap();
+        assert!(std::path::Path::new(p).exists(), "{key} missing: {p}");
+        assert!(p.starts_with(e.paths.home.to_str().unwrap()));
+    }
+    assert!(
+        std::path::Path::new(a["path"].as_str().unwrap())
+            .with_extension("json")
+            .exists()
+    );
+    assert_eq!(
+        (a["width"].as_u64(), a["height"].as_u64()),
+        (Some(320), Some(192))
+    );
+    assert_eq!(a["commercial_ok"], true);
+    // Job temp dir is cleaned up.
+    assert!(!e.paths.job_tmp(&id).exists());
+
+    // A second job on the same engine reuses the warm worker (no load time).
+    let id2 = submit(&e.client, fake("second", json!({}))).await;
+    let j2 = wait_status(&e.client, &id2, &["succeeded"], Duration::from_secs(30)).await;
+    assert!(
+        j2["load_s"].is_null(),
+        "warm worker should not reload: {j2}"
+    );
+    assert_ne!(j2["params"]["seed"], Value::Null, "random seed is recorded");
+
+    // Served by id from the gallery.
+    let asset_id = a["asset_id"].as_str().or(a["id"].as_str()).unwrap();
+    let st = e.client.get_value("/api/status").await.unwrap();
+    assert_eq!(st["loaded"][0]["engine"], "fake");
+    let detail = e
+        .client
+        .get_value(&format!("/api/assets/{asset_id}"))
+        .await
+        .unwrap();
+    assert_eq!(detail["job_params"]["seed"], 5);
+    e.daemon.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_and_crash_are_contained() {
+    let e = env().await;
+
+    // Cooperative cancel of a running job.
+    let id = submit(
+        &e.client,
+        fake("slow", json!({ "steps": 400, "step_delay": 0.02 })),
+    )
+    .await;
+    wait_status(&e.client, &id, &["running"], Duration::from_secs(30)).await;
+    let t = Instant::now();
+    e.client
+        .post_value(&format!("/api/jobs/{id}/cancel"), &json!({}))
+        .await
+        .unwrap();
+    let j = wait_status(
+        &e.client,
+        &id,
+        &["cancelled", "failed"],
+        Duration::from_secs(10),
+    )
+    .await;
+    assert_eq!(j["status"], "cancelled", "{j}");
+    assert!(
+        t.elapsed() < Duration::from_secs(5),
+        "cancel took {:?}",
+        t.elapsed()
+    );
+
+    // Cancel of a queued job behind a running one.
+    let running = submit(
+        &e.client,
+        fake("blocker", json!({ "steps": 400, "step_delay": 0.02 })),
+    )
+    .await;
+    let queued = submit(&e.client, fake("queued", json!({}))).await;
+    wait_status(&e.client, &running, &["running"], Duration::from_secs(30)).await;
+    e.client
+        .post_value(&format!("/api/jobs/{queued}/cancel"), &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(job(&e.client, &queued).await["status"], "cancelled");
+
+    // Kill -9 the worker mid-job: that job fails, the daemon survives, the next job works.
+    let st = e.client.get_value("/api/status").await.unwrap();
+    let pid = st["loaded"][0]["pid"].as_i64().expect("worker pid");
+    unsafe {
+        libc::kill(pid as i32, libc::SIGKILL);
+    }
+    let j = wait_status(
+        &e.client,
+        &running,
+        &["failed", "succeeded"],
+        Duration::from_secs(10),
+    )
+    .await;
+    assert_eq!(j["status"], "failed");
+    assert!(
+        j["error"].as_str().unwrap().contains("exited mid-job"),
+        "{j}"
+    );
+    let next = submit(&e.client, fake("after crash", json!({}))).await;
+    let j = wait_status(
+        &e.client,
+        &next,
+        &["succeeded", "failed"],
+        Duration::from_secs(60),
+    )
+    .await;
+    assert_eq!(j["status"], "succeeded", "{j}");
+
+    // Engine errors fail the job but keep the worker.
+    let bad = submit(&e.client, fake("boom", json!({ "fail": true }))).await;
+    let j = wait_status(&e.client, &bad, &["failed"], Duration::from_secs(30)).await;
+    assert!(j["error"].as_str().unwrap().contains("fake failure"));
+    e.daemon.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn submit_validation_errors_are_clear() {
+    let e = env().await;
+    let err = |body: Value| {
+        let c = e.client.clone();
+        async move {
+            c.post_value("/api/jobs", &body)
+                .await
+                .unwrap_err()
+                .to_string()
+        }
+    };
+    assert!(
+        err(json!({"kind": "image.generate", "engine": "nope", "params": {"prompt": "x"}}))
+            .await
+            .contains("unknown engine")
+    );
+    assert!(
+        err(json!({"kind": "image.generate", "engine": "fake", "params": {}}))
+            .await
+            .contains("prompt is required")
+    );
+    assert!(err(json!({"kind": "image.generate", "engine": "fake", "params": {"prompt": "x", "aspect": "7:3"}})).await.contains("unknown aspect"));
+    assert!(err(json!({"kind": "image.generate", "engine": "fake", "params": {"prompt": "x", "style": "nope"}})).await.contains("unknown style"));
+    assert!(
+        err(json!({"kind": "image.edit", "engine": "fake", "params": {"instruction": "x"}}))
+            .await
+            .contains("needs an input image")
+    );
+    assert!(err(json!({"kind": "image.generate", "engine": "fake", "params": {"prompt": "x"}, "inputs": [{"asset": "a_missing", "role": "reference"}]})).await.contains("not found"));
+    assert!(
+        err(json!({"kind": "video.generate", "params": {}}))
+            .await
+            .contains("unknown job kind")
+    );
+    // Pull: needs an engine; engines without weights are always installed.
+    assert!(
+        err(json!({"kind": "engine.pull"}))
+            .await
+            .contains("needs an engine")
+    );
+    assert!(
+        err(json!({"kind": "engine.pull", "engine": "fake"}))
+            .await
+            .contains("already installed")
+    );
+    // Real engines are not installed in a fresh home: a clear pointer to engines_pull.
+    let msg = err(
+        json!({"kind": "image.generate", "engine": "z-image-turbo", "params": {"prompt": "x"}}),
+    )
+    .await;
+    assert!(
+        msg.contains("not installed") && msg.contains("engines_pull"),
+        "{msg}"
+    );
+
+    // With reference images and no engine named, an engine that takes references is chosen.
+    let src = e.paths.home.join("ref.png");
+    image::RgbImage::from_pixel(64, 64, image::Rgb([1, 2, 3]))
+        .save(&src)
+        .unwrap();
+    let v = e
+        .client
+        .post_value(
+            "/api/jobs",
+            &json!({"kind": "image.generate", "params": {"prompt": "x", "steps": 1, "step_delay": 0.0},
+                    "inputs": [{"asset": src.to_str().unwrap(), "role": "reference"}]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(v["job"]["engine"], "fake");
+    e.daemon.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn api_rejects_foreign_hosts_origins_and_tokenless_writes() {
+    let e = env().await;
+    let base = e.client.base();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let r = http
+        .get(format!("{base}/api/status"))
+        .header("host", "evil.example:80")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403, "DNS-rebinding host must be refused");
+    let r = http
+        .get(format!("{base}/api/status"))
+        .header("origin", "https://evil.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403, "cross-origin must be refused");
+    let r = http
+        .post(format!("{base}/api/jobs"))
+        .json(&fake("x", json!({})))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401, "writes need the token");
+    let r = http
+        .post(format!("{base}/api/jobs"))
+        .header("origin", base.clone())
+        .json(&fake("x", json!({})))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "the gallery's own origin may write");
+    let r = http.get(format!("{base}/")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    e.daemon.stop().await.unwrap();
+    assert!(
+        !e.paths.daemon_json().exists(),
+        "daemon.json is removed on stop"
+    );
+}
+
+fn text_of(r: &CallToolResult) -> Value {
+    let t = r
+        .content
+        .iter()
+        .find_map(|c| c.as_text())
+        .expect("text block");
+    serde_json::from_str(&t.text).unwrap_or_else(|_| Value::String(t.text.clone()))
+}
+
+fn images_of(r: &CallToolResult) -> usize {
+    r.content
+        .iter()
+        .filter(|c| matches!(c, ContentBlock::Image(_)))
+        .count()
+}
+
+fn args(v: Value) -> serde_json::Map<String, Value> {
+    v.as_object().unwrap().clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mcp_tools_end_to_end() {
+    let e = env().await;
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let server = KinokilnMcp::new(e.paths.clone(), false);
+    tokio::spawn(async move {
+        let running = server.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let client = ().serve(client_io).await.unwrap();
+
+    let tools: Vec<String> = client
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    for name in [
+        "status",
+        "engines_list",
+        "image_generate",
+        "image_edit",
+        "image_transform",
+        "jobs_wait",
+        "jobs_list",
+        "jobs_cancel",
+        "assets_search",
+        "assets_get",
+        "assets_import",
+        "assets_update",
+        "presets_list",
+    ] {
+        assert!(
+            tools.contains(&name.to_string()),
+            "missing tool {name}; have {tools:?}"
+        );
+    }
+
+    let call = |name: &'static str, a: Value| {
+        let client = &client;
+        async move {
+            client
+                .call_tool(CallToolRequestParams::new(name).with_arguments(args(a)))
+                .await
+                .unwrap()
+        }
+    };
+
+    // Generate two images and get both back inline.
+    let r = call(
+        "image_generate",
+        json!({ "prompt": "a red fox in snow", "engine": "fake", "aspect": "3:2", "n": 2, "seed": 10,
+                "params": { "steps": 2, "step_delay": 0.0 }, "wait_s": 60 }),
+    )
+    .await;
+    assert_ne!(r.is_error, Some(true), "{:?}", text_of(&r));
+    let body = text_of(&r);
+    let jobs = body["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 2);
+    assert!(jobs.iter().all(|j| j["status"] == "succeeded"), "{body}");
+    assert_eq!(jobs[1]["seed"], 11, "n>1 uses consecutive seeds");
+    assert_eq!(images_of(&r), 2, "one preview per image");
+    let first = jobs[0]["assets"][0]["asset_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(jobs[0]["assets"][0]["width"], 1216);
+
+    // Measure preview payload size (the tool-output budget).
+    let preview_bytes: usize = r
+        .content
+        .iter()
+        .filter_map(|c| match c {
+            ContentBlock::Image(i) => Some(i.data.len()),
+            _ => None,
+        })
+        .sum();
+    eprintln!("two 768px previews = {} KB of base64", preview_bytes / 1024);
+    assert!(preview_bytes < 400_000);
+
+    // Edit it: lineage points back to the original.
+    let r = call(
+        "image_edit",
+        json!({ "image": first, "instruction": "make it night", "engine": "fake",
+                "params": { "steps": 2, "step_delay": 0.0 } }),
+    )
+    .await;
+    let body = text_of(&r);
+    assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+    let edited = body["jobs"][0]["assets"][0]["asset_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = call("assets_get", json!({ "asset_id": edited })).await;
+    let detail = text_of(&r);
+    assert_eq!(detail["parents"][0]["asset_id"], first);
+    assert_eq!(detail["parents"][0]["role"], "init");
+    assert_eq!(images_of(&r), 1);
+
+    // Native crop is instant and also linked.
+    let r = call(
+        "image_transform",
+        json!({ "image": edited, "op": "crop", "x": 0, "y": 0, "width": 100, "height": 50 }),
+    )
+    .await;
+    let body = text_of(&r);
+    assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+    assert_eq!(body["jobs"][0]["assets"][0]["width"], 100);
+
+    // Import a file by absolute path, then use the path directly as an edit input.
+    let src = e.paths.home.join("outside.png");
+    image::RgbImage::from_pixel(300, 200, image::Rgb([200, 50, 50]))
+        .save(&src)
+        .unwrap();
+    let r = call(
+        "assets_import",
+        json!({ "path": src.to_str().unwrap(), "title": "red", "tags": ["test"] }),
+    )
+    .await;
+    let imported = text_of(&r)["asset"]["id"].as_str().unwrap().to_string();
+    let r = call("assets_search", json!({ "tag": "test" })).await;
+    assert_eq!(text_of(&r)["assets"][0]["asset_id"], imported);
+    let r = call(
+        "image_edit",
+        json!({ "image": src.to_str().unwrap(), "instruction": "x", "engine": "fake",
+                "params": { "steps": 1, "step_delay": 0.0 } }),
+    )
+    .await;
+    let body = text_of(&r);
+    assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+
+    // wait_s = 0 returns immediately with a hint; jobs_wait finishes it.
+    let r = call(
+        "image_generate",
+        json!({ "prompt": "later", "engine": "fake", "params": { "steps": 10, "step_delay": 0.05 }, "wait_s": 0 }),
+    )
+    .await;
+    let body = text_of(&r);
+    let id = body["jobs"][0]["job_id"].as_str().unwrap().to_string();
+    assert!(
+        body["next"].as_str().unwrap().contains("jobs_wait"),
+        "{body}"
+    );
+    let r = call("jobs_wait", json!({ "job_ids": [id], "timeout_s": 60 })).await;
+    assert_eq!(text_of(&r)["jobs"][0]["status"], "succeeded");
+
+    // Errors come back as tool errors with a readable message.
+    let r = call("image_generate", json!({ "prompt": "x", "engine": "nope" })).await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text_of(&r).as_str().unwrap().contains("unknown engine"));
+
+    let r = call("presets_list", json!({})).await;
+    assert!(text_of(&r)["presets"].as_array().unwrap().len() >= 6);
+    let r = call("status", json!({})).await;
+    assert!(
+        text_of(&r)["gallery_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("http://127.0.0.1:")
+    );
+    let r = call("jobs_list", json!({ "limit": 3 })).await;
+    assert_eq!(text_of(&r)["jobs"].as_array().unwrap().len(), 3);
+
+    client.cancel().await.unwrap();
+    e.daemon.stop().await.unwrap();
+}

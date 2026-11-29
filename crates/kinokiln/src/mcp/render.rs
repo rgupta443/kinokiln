@@ -1,0 +1,116 @@
+//! Rendering daemon results for Claude: compact JSON text plus a few JPEG previews.
+
+use base64::Engine as _;
+use rmcp::model::{CallToolResult, ContentBlock};
+use serde_json::{Value, json};
+
+use crate::models::{Asset, Job};
+
+/// At most this many inline images per tool result.
+pub const MAX_PREVIEWS: usize = 4;
+
+pub fn asset_summary(a: &Asset, base: &str) -> Value {
+    json!({
+        "asset_id": a.id,
+        "kind": a.kind,
+        "path": a.path,
+        "url": format!("{base}/files/{}", a.id),
+        "width": a.width,
+        "height": a.height,
+        "seed": a.seed,
+        "engine": a.engine,
+        "license": a.license,
+        "commercial_ok": a.commercial_ok,
+    })
+}
+
+pub fn job_summary(j: &Job, base: &str) -> Value {
+    let mut v = json!({
+        "job_id": j.id,
+        "kind": j.kind,
+        "status": j.status,
+        "engine": j.engine,
+        "progress": (j.progress * 100.0).round() / 100.0,
+        "stage": j.stage,
+        "assets": j.assets.iter().map(|a| asset_summary(a, base)).collect::<Vec<_>>(),
+    });
+    let o = v.as_object_mut().unwrap();
+    if let Some(e) = &j.error {
+        o.insert("error".into(), json!(e));
+    }
+    if let Some(s) = j.run_s {
+        o.insert("run_s".into(), json!((s * 10.0).round() / 10.0));
+    }
+    if let Some(s) = j.load_s {
+        o.insert("load_s".into(), json!((s * 10.0).round() / 10.0));
+    }
+    if let Some(m) = j.peak_memory_gb {
+        o.insert("peak_memory_gb".into(), json!((m * 10.0).round() / 10.0));
+    }
+    if let Some(seed) = j.params.get("seed") {
+        o.insert("seed".into(), seed.clone());
+    }
+    v
+}
+
+/// Base64 JPEG previews for up to `MAX_PREVIEWS` image assets.
+pub fn previews<'a>(assets: impl Iterator<Item = &'a Asset>, use_thumb: bool) -> Vec<ContentBlock> {
+    assets
+        .filter(|a| a.kind == "image")
+        .filter_map(|a| {
+            let path = if use_thumb {
+                a.thumb.as_ref()
+            } else {
+                a.preview.as_ref()
+            }?;
+            let bytes = std::fs::read(path).ok()?;
+            Some(ContentBlock::image(
+                base64::engine::general_purpose::STANDARD.encode(bytes),
+                "image/jpeg",
+            ))
+        })
+        .take(MAX_PREVIEWS)
+        .collect()
+}
+
+pub fn jobs_result(jobs: &[Job], base: &str, gallery: &str, with_previews: bool) -> CallToolResult {
+    let pending: Vec<&str> = jobs
+        .iter()
+        .filter(|j| !j.status.is_terminal())
+        .map(|j| j.id.as_str())
+        .collect();
+    let mut body = json!({
+        "jobs": jobs.iter().map(|j| job_summary(j, base)).collect::<Vec<_>>(),
+        "gallery": gallery,
+    });
+    if !pending.is_empty() {
+        body["next"] = json!(format!(
+            "Still running. Call jobs_wait with job_ids {pending:?} to keep waiting."
+        ));
+    }
+    let mut content = vec![ContentBlock::text(pretty(&body))];
+    if with_previews {
+        content.extend(previews(jobs.iter().flat_map(|j| j.assets.iter()), false));
+    }
+    let all_failed = !jobs.is_empty()
+        && jobs
+            .iter()
+            .all(|j| j.status.is_terminal() && j.status != crate::models::JobStatus::Succeeded);
+    if all_failed {
+        CallToolResult::error(content)
+    } else {
+        CallToolResult::success(content)
+    }
+}
+
+pub fn text(v: &Value) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(pretty(v))])
+}
+
+pub fn error(msg: impl Into<String>) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(msg.into())])
+}
+
+pub fn pretty(v: &Value) -> String {
+    serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string())
+}

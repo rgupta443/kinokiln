@@ -1,0 +1,5 @@
+id = "analog-film"
+name = "Analog 35mm"
+description = "35mm film photograph: Portra-like palette, organic grain, gentle halation."
+prompt_suffix = "35mm analog film photograph, Kodak Portra colour palette, organic grain, gentle halation on highlights, natural light"
+applies_to = ["t2i", "edit"]

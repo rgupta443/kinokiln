@@ -1,0 +1,686 @@
+//! The runner: one task that owns every engine worker and runs GPU jobs one at a time.
+//!
+//! - Picks the next job (priority, then an engine that is already loaded, then age).
+//! - Keeps workers warm between jobs, evicts least-recently-used ones to stay inside the
+//!   memory budget, and shuts down workers idle for longer than the TTL.
+//! - Cancel is cooperative first (the worker checks between steps), then the worker's
+//!   whole process group is killed after a grace period.
+//! - A worker that dies mid-job fails only that job; the next job gets a fresh worker.
+
+use std::collections::{HashMap, VecDeque};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail};
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::mpsc;
+
+use super::Shared;
+use super::protocol::{FromWorker, ToWorker, WorkerInput};
+use crate::engines::EngineSpec;
+use crate::library::Provenance;
+use crate::models::{Job, JobStatus, LoadedEngine};
+
+const STDERR_TAIL: usize = 40;
+const IDLE_POLL: Duration = Duration::from_secs(10);
+
+#[derive(Debug)]
+pub enum Control {
+    /// A job was queued.
+    Wake,
+    /// Cancel a job that is loading or running.
+    Cancel(String),
+    Shutdown,
+}
+
+struct Worker {
+    engine: String,
+    child: Child,
+    pid: Option<u32>,
+    stdin: ChildStdin,
+    rx: mpsc::UnboundedReceiver<FromWorker>,
+    last_used: Instant,
+    /// This engine's idle TTL, when its manifest overrides the global one.
+    idle_ttl: Option<Duration>,
+    memory_gb: f64,
+    stderr_tail: Arc<Mutex<VecDeque<String>>>,
+}
+
+impl Worker {
+    async fn send(&mut self, msg: &ToWorker) -> anyhow::Result<()> {
+        let mut line = serde_json::to_vec(msg)?;
+        line.push(b'\n');
+        self.stdin.write_all(&line).await?;
+        self.stdin.flush().await?;
+        Ok(())
+    }
+
+    fn tail(&self) -> String {
+        let tail = self.stderr_tail.lock().unwrap();
+        let lines: Vec<&str> = tail.iter().map(String::as_str).collect();
+        lines[lines.len().saturating_sub(12)..].join("\n")
+    }
+
+    /// SIGKILL the worker's whole process group (it may have spawned helpers).
+    async fn kill(mut self) {
+        if let Some(pid) = self.pid {
+            unsafe {
+                libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+            }
+        }
+        let _ = self.child.start_kill();
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await;
+    }
+
+    /// Ask the worker to exit, then kill it if it does not.
+    async fn shutdown(mut self) {
+        let _ = self.send(&ToWorker::Shutdown).await;
+        if tokio::time::timeout(Duration::from_secs(5), self.child.wait())
+            .await
+            .is_err()
+        {
+            self.kill().await;
+        }
+    }
+}
+
+enum Stop {
+    Cancelled,
+    Shutdown,
+}
+
+enum LoadOutcome {
+    Ready,
+    Failed(String),
+    Stopped(Stop),
+}
+
+pub struct Runner {
+    shared: Arc<Shared>,
+    ctl: mpsc::UnboundedReceiver<Control>,
+    workers: HashMap<String, Worker>,
+    shutting_down: bool,
+}
+
+impl Runner {
+    pub fn new(shared: Arc<Shared>, ctl: mpsc::UnboundedReceiver<Control>) -> Self {
+        Self {
+            shared,
+            ctl,
+            workers: HashMap::new(),
+            shutting_down: false,
+        }
+    }
+
+    pub async fn run(mut self) {
+        loop {
+            self.reap_idle().await;
+            self.publish(None);
+            if self.shutting_down {
+                break;
+            }
+            let loaded: Vec<String> = self.workers.keys().cloned().collect();
+            match self.shared.store.next_queued(&loaded) {
+                Ok(Some(job)) => self.run_job(job).await,
+                Ok(None) => {
+                    tokio::select! {
+                        msg = self.ctl.recv() => match msg {
+                            None | Some(Control::Shutdown) => self.shutting_down = true,
+                            Some(Control::Wake) | Some(Control::Cancel(_)) => {}
+                        },
+                        _ = tokio::time::sleep(IDLE_POLL) => {}
+                    }
+                }
+                Err(e) => {
+                    tracing::error!("reading the queue failed: {e:#}");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+        }
+        for (_, w) in self.workers.drain() {
+            w.shutdown().await;
+        }
+        self.publish(None);
+        tracing::info!("runner stopped");
+    }
+
+    fn publish(&self, running: Option<&str>) {
+        let mut rt = self.shared.runtime.write().unwrap();
+        rt.running = running.map(str::to_string);
+        rt.loaded = self
+            .workers
+            .values()
+            .map(|w| LoadedEngine {
+                engine: w.engine.clone(),
+                pid: w.pid,
+                memory_gb: w.memory_gb,
+                busy: running.is_some() && rt.running_engine.as_deref() == Some(&w.engine),
+                idle_s: w.last_used.elapsed().as_secs_f64(),
+            })
+            .collect();
+    }
+
+    /// Drop workers that died while idle, and shut down those idle past the TTL.
+    async fn reap_idle(&mut self) {
+        let ttl = Duration::from_secs(self.shared.cfg.idle_ttl_s);
+        let mut to_stop = Vec::new();
+        for (id, w) in self.workers.iter_mut() {
+            loop {
+                match w.rx.try_recv() {
+                    Ok(FromWorker::Log { message, .. }) => {
+                        tracing::info!(engine = %id, "{message}")
+                    }
+                    Ok(_) => {}
+                    Err(mpsc::error::TryRecvError::Empty) => break,
+                    Err(mpsc::error::TryRecvError::Disconnected) => {
+                        tracing::warn!(engine = %id, "idle worker exited:\n{}", w.tail());
+                        to_stop.push((id.clone(), false));
+                        break;
+                    }
+                }
+            }
+            if w.last_used.elapsed() > w.idle_ttl.unwrap_or(ttl).min(ttl) {
+                to_stop.push((id.clone(), true));
+            }
+        }
+        for (id, graceful) in to_stop {
+            if let Some(w) = self.workers.remove(&id) {
+                tracing::info!(engine = %id, "unloading worker");
+                if graceful {
+                    w.shutdown().await
+                } else {
+                    w.kill().await
+                }
+            }
+        }
+    }
+
+    async fn run_job(&mut self, job: Job) {
+        self.run_job_inner(&job).await;
+        // Every exit path (including load failures and cancels) ends here.
+        self.shared.runtime.write().unwrap().running_engine = None;
+        let _ = std::fs::remove_dir_all(self.shared.paths.job_tmp(&job.id));
+        self.publish(None);
+    }
+
+    async fn run_job_inner(&mut self, job: &Job) {
+        let store = self.shared.store.clone();
+        match store.claim(&job.id) {
+            Ok(true) => {}
+            Ok(false) => return, // cancelled between selection and claim
+            Err(e) => {
+                tracing::error!("claiming {}: {e:#}", job.id);
+                return;
+            }
+        }
+        self.shared.emit_job(&job.id);
+        let engine_id = job.engine.clone().unwrap_or_default();
+        let Some(spec) = self.shared.registry.get(&engine_id).cloned() else {
+            self.fail(&job.id, &format!("unknown engine {engine_id:?}"));
+            return;
+        };
+        self.shared.runtime.write().unwrap().running_engine = Some(engine_id.clone());
+        self.publish(Some(&job.id));
+
+        let is_pull = job.kind == "engine.pull";
+        if is_pull {
+            // Installing converts full-precision weights, which needs far more memory than
+            // inference: run it with nothing else loaded.
+            let others: Vec<String> = self
+                .workers
+                .keys()
+                .filter(|k| **k != engine_id)
+                .cloned()
+                .collect();
+            for id in others {
+                if let Some(w) = self.workers.remove(&id) {
+                    tracing::info!(engine = %id, "unloading for an install");
+                    w.shutdown().await;
+                }
+            }
+        }
+        let fresh = !self.workers.contains_key(&spec.id);
+        let load_started = Instant::now();
+        match self.ensure_worker(&spec, &job.id).await {
+            LoadOutcome::Ready => {}
+            LoadOutcome::Failed(msg) => {
+                self.fail(&job.id, &msg);
+                return;
+            }
+            LoadOutcome::Stopped(stop) => {
+                self.stopped(&job.id, stop);
+                return;
+            }
+        }
+        if fresh {
+            let _ = store.set_load_time(&job.id, load_started.elapsed().as_secs_f64());
+        }
+        // ensure_worker may have spawned this worker or evicted others.
+        self.publish(Some(&job.id));
+        self.execute(job, &spec).await;
+        if is_pull {
+            // Start the next job from a clean process that loads the saved quantized model,
+            // and hand the conversion's memory back to macOS.
+            if let Some(w) = self.workers.remove(&engine_id) {
+                w.shutdown().await;
+            }
+        } else if let Some(w) = self.workers.get_mut(&engine_id) {
+            w.last_used = Instant::now();
+        }
+    }
+
+    fn fail(&self, job_id: &str, msg: &str) {
+        tracing::warn!(job = job_id, "failed: {msg}");
+        let _ = self
+            .shared
+            .store
+            .finish_job(job_id, JobStatus::Failed, Some(msg), None, None);
+        self.shared.emit_job(job_id);
+    }
+
+    fn stopped(&self, job_id: &str, stop: Stop) {
+        let (status, msg) = match stop {
+            Stop::Cancelled => (JobStatus::Cancelled, "cancelled"),
+            Stop::Shutdown => (JobStatus::Interrupted, "the daemon shut down"),
+        };
+        let _ = self
+            .shared
+            .store
+            .finish_job(job_id, status, Some(msg), None, None);
+        self.shared.emit_job(job_id);
+    }
+
+    /// Make sure a worker for `spec` is loaded, evicting others to fit the memory budget.
+    async fn ensure_worker(&mut self, spec: &EngineSpec, job_id: &str) -> LoadOutcome {
+        if self.workers.contains_key(&spec.id) {
+            return LoadOutcome::Ready;
+        }
+        self.evict_for(spec).await;
+        self.stage(job_id, 0.0, "starting worker");
+        if let Err(e) = self.ensure_env().await {
+            return LoadOutcome::Failed(format!("{e:#}"));
+        }
+        let mut worker = match self.spawn(spec) {
+            Ok(w) => w,
+            Err(e) => return LoadOutcome::Failed(format!("starting the worker failed: {e:#}")),
+        };
+        self.stage(job_id, 0.0, "loading model");
+        loop {
+            tokio::select! {
+                msg = worker.rx.recv() => match msg {
+                    Some(FromWorker::Ready { load_s, memory_gb }) => {
+                        tracing::info!(engine = %spec.id, load_s, "worker ready");
+                        if let Some(m) = memory_gb {
+                            worker.memory_gb = worker.memory_gb.max(m);
+                        }
+                        self.workers.insert(spec.id.clone(), worker);
+                        return LoadOutcome::Ready;
+                    }
+                    Some(FromWorker::Progress { stage, step, total, .. }) => {
+                        let stage = stage.unwrap_or_else(|| "loading model".into());
+                        self.stage(job_id, 0.0, &format!("{stage} ({step:.0}/{total:.0})"));
+                    }
+                    Some(FromWorker::Log { message, .. }) => tracing::info!(engine = %spec.id, "{message}"),
+                    Some(FromWorker::Error { message, .. }) => {
+                        worker.kill().await;
+                        return LoadOutcome::Failed(format!("loading {} failed: {message}", spec.id));
+                    }
+                    Some(_) => {}
+                    None => {
+                        let tail = worker.tail();
+                        worker.kill().await;
+                        return LoadOutcome::Failed(format!(
+                            "the {} worker exited while loading.\n{tail}", spec.id
+                        ));
+                    }
+                },
+                ctl = self.ctl.recv() => match ctl {
+                    Some(Control::Cancel(id)) if id == job_id => {
+                        worker.kill().await;
+                        return LoadOutcome::Stopped(Stop::Cancelled);
+                    }
+                    None | Some(Control::Shutdown) => {
+                        self.shutting_down = true;
+                        worker.kill().await;
+                        return LoadOutcome::Stopped(Stop::Shutdown);
+                    }
+                    Some(_) => {}
+                },
+            }
+        }
+    }
+
+    /// Unload least-recently-used workers until `spec` fits in the budget.
+    async fn evict_for(&mut self, spec: &EngineSpec) {
+        let budget = self.shared.cfg.memory_budget_gb;
+        loop {
+            let used: f64 = self.workers.values().map(|w| w.memory_gb).sum();
+            if used + spec.peak_memory_gb <= budget || self.workers.is_empty() {
+                break;
+            }
+            let lru = self
+                .workers
+                .iter()
+                .min_by_key(|(_, w)| w.last_used)
+                .map(|(id, _)| id.clone())
+                .unwrap();
+            tracing::info!(evict = %lru, for_engine = %spec.id, used, budget, "evicting worker");
+            if let Some(w) = self.workers.remove(&lru) {
+                w.shutdown().await;
+            }
+        }
+        if spec.peak_memory_gb > budget {
+            tracing::warn!(
+                engine = %spec.id,
+                "estimated peak {:.1} GB exceeds the {budget:.1} GB budget; loading anyway",
+                spec.peak_memory_gb
+            );
+        }
+    }
+
+    /// Create the Python environment on first use.
+    async fn ensure_env(&self) -> anyhow::Result<()> {
+        let paths = &self.shared.paths;
+        if paths.worker_python().exists() {
+            return Ok(());
+        }
+        tracing::info!("creating the worker environment with uv sync");
+        let out = Command::new(&self.shared.cfg.uv)
+            .args(["sync", "--frozen", "--project"])
+            .arg(paths.engines_dir())
+            .output()
+            .await
+            .context("running `uv sync` (is uv installed?)")?;
+        if !out.status.success() {
+            bail!(
+                "`uv sync` failed for {}:\n{}",
+                paths.engines_dir().display(),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        Ok(())
+    }
+
+    fn spawn(&self, spec: &EngineSpec) -> anyhow::Result<Worker> {
+        let paths = &self.shared.paths;
+        let mut cmd = Command::new(paths.worker_python());
+        cmd.args(["-m", "kinokiln_worker", "--engine", &spec.id, "--manifest"])
+            .arg(&spec.manifest_path)
+            .current_dir(paths.engines_dir())
+            .env("KINOKILN_HOME", &paths.home)
+            .env("HF_HOME", paths.hf_home())
+            .env("PYTHONUNBUFFERED", "1")
+            .env("TOKENIZERS_PARALLELISM", "false");
+        // HF_HOME above moves huggingface_hub's default token location; keep using the
+        // user's `hf auth login` token. An HF_TOKEN env var is inherited and wins anyway.
+        if let crate::paths::HfToken::File(f) = crate::paths::HfToken::detect() {
+            cmd.env("HF_TOKEN_PATH", f);
+        }
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("spawning {}", paths.worker_python().display()))?;
+        let pid = child.id();
+        let stdin = child.stdin.take().context("worker stdin")?;
+        let stdout = child.stdout.take().context("worker stdout")?;
+        let stderr = child.stderr.take().context("worker stderr")?;
+
+        let (tx, rx) = mpsc::unbounded_channel();
+        let engine = spec.id.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                match serde_json::from_str::<FromWorker>(&line) {
+                    Ok(msg) => {
+                        if tx.send(msg).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => tracing::warn!(engine = %engine, "bad worker message ({e}): {line}"),
+                }
+            }
+        });
+        let tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL)));
+        let tail2 = tail.clone();
+        let engine = spec.id.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                tracing::debug!(target: "worker", engine = %engine, "{line}");
+                let mut t = tail2.lock().unwrap();
+                if t.len() == STDERR_TAIL {
+                    t.pop_front();
+                }
+                t.push_back(line);
+            }
+        });
+        Ok(Worker {
+            engine: spec.id.clone(),
+            child,
+            pid,
+            stdin,
+            rx,
+            last_used: Instant::now(),
+            idle_ttl: spec.idle_ttl_s.map(Duration::from_secs),
+            memory_gb: spec.peak_memory_gb,
+            stderr_tail: tail,
+        })
+    }
+
+    fn stage(&self, job_id: &str, progress: f64, stage: &str) {
+        let _ = self
+            .shared
+            .store
+            .set_progress(job_id, progress, Some(stage));
+        self.shared.emit_job(job_id);
+    }
+
+    async fn execute(&mut self, job: &Job, spec: &EngineSpec) {
+        let shared = self.shared.clone();
+        let store = &shared.store;
+        let out_dir = shared.paths.job_tmp(&job.id);
+        if let Err(e) = std::fs::create_dir_all(&out_dir) {
+            self.fail(&job.id, &format!("creating {}: {e}", out_dir.display()));
+            return;
+        }
+        let inputs = match self.worker_inputs(job) {
+            Ok(i) => i,
+            Err(e) => {
+                self.fail(&job.id, &format!("{e:#}"));
+                return;
+            }
+        };
+        let task = job
+            .params
+            .get("task")
+            .and_then(Value::as_str)
+            .unwrap_or("t2i")
+            .to_string();
+        let run = ToWorker::Run {
+            job_id: job.id.clone(),
+            task,
+            params: job.params.clone(),
+            inputs,
+            out_dir: out_dir.to_string_lossy().into_owned(),
+        };
+        let worker = self.workers.get_mut(&spec.id).expect("worker loaded");
+        if let Err(e) = worker.send(&run).await {
+            let w = self.workers.remove(&spec.id).unwrap();
+            let tail = w.tail();
+            w.kill().await;
+            self.fail(
+                &job.id,
+                &format!("sending the job to the worker failed: {e}\n{tail}"),
+            );
+            return;
+        }
+        let _ = store.set_status(&job.id, JobStatus::Running);
+        self.stage(&job.id, 0.0, "starting");
+
+        let grace = Duration::from_secs(self.shared.cfg.cancel_grace_s);
+        let mut deadline: Option<tokio::time::Instant> = None;
+        let mut stop = Stop::Cancelled;
+        loop {
+            let worker = self.workers.get_mut(&spec.id).expect("worker loaded");
+            let sleep_until = deadline
+                .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(86_400));
+            tokio::select! {
+                msg = worker.rx.recv() => match msg {
+                    Some(FromWorker::Progress { step, total, stage, .. }) => {
+                        let p = if total > 0.0 { step / total } else { 0.0 };
+                        let stage = stage.unwrap_or_else(|| format!("step {step:.0}/{total:.0}"));
+                        self.stage(&job.id, p, &stage);
+                    }
+                    Some(FromWorker::Result { outputs, run_s, peak_memory_gb, .. }) => {
+                        if let Some(peak) = peak_memory_gb.filter(|_| job.kind != "engine.pull") {
+                            worker.memory_gb = worker.memory_gb.max(peak);
+                        }
+                        let ingest = self.ingest_outputs(job, spec, outputs);
+                        match ingest {
+                            Ok(()) => {
+                                let _ = store.finish_job(&job.id, JobStatus::Succeeded, None, Some(run_s), peak_memory_gb);
+                                self.shared.emit_job(&job.id);
+                            }
+                            Err(e) => self.fail(&job.id, &format!("saving outputs failed: {e:#}")),
+                        }
+                        return;
+                    }
+                    Some(FromWorker::Error { message, cancelled, .. }) => {
+                        if cancelled || deadline.is_some() {
+                            self.stopped(&job.id, stop);
+                        } else {
+                            self.fail(&job.id, &message);
+                        }
+                        return;
+                    }
+                    Some(FromWorker::Log { message, .. }) => tracing::info!(engine = %spec.id, "{message}"),
+                    Some(FromWorker::Ready { .. }) => {}
+                    None => {
+                        let w = self.workers.remove(&spec.id).unwrap();
+                        let tail = w.tail();
+                        w.kill().await;
+                        if deadline.is_some() {
+                            self.stopped(&job.id, stop);
+                        } else {
+                            self.fail(&job.id, &format!(
+                                "the {} worker exited mid-job (crash or out of memory).\n{tail}", spec.id
+                            ));
+                        }
+                        return;
+                    }
+                },
+                ctl = self.ctl.recv(), if deadline.is_none() => {
+                    let wanted = match ctl {
+                        Some(Control::Cancel(id)) if id == job.id => Some(Stop::Cancelled),
+                        None | Some(Control::Shutdown) => {
+                            self.shutting_down = true;
+                            Some(Stop::Shutdown)
+                        }
+                        Some(_) => None,
+                    };
+                    if let Some(s) = wanted {
+                        stop = s;
+                        let _ = worker.send(&ToWorker::Cancel { job_id: job.id.clone() }).await;
+                        deadline = Some(tokio::time::Instant::now() + grace);
+                        self.stage(&job.id, job.progress, "cancelling");
+                    }
+                },
+                _ = tokio::time::sleep_until(sleep_until), if deadline.is_some() => {
+                    tracing::warn!(job = %job.id, "worker ignored cancel; killing it");
+                    let w = self.workers.remove(&spec.id).unwrap();
+                    w.kill().await;
+                    self.stopped(&job.id, stop);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn worker_inputs(&self, job: &Job) -> anyhow::Result<Vec<WorkerInput>> {
+        job.inputs
+            .iter()
+            .map(|i| {
+                let asset = self
+                    .shared
+                    .store
+                    .get_asset(&i.asset_id)?
+                    .with_context(|| format!("input asset {} not found", i.asset_id))?;
+                Ok(WorkerInput {
+                    path: asset.path,
+                    role: i.role.clone(),
+                })
+            })
+            .collect()
+    }
+
+    fn ingest_outputs(
+        &self,
+        job: &Job,
+        spec: &EngineSpec,
+        outputs: Vec<super::protocol::WorkerOutput>,
+    ) -> anyhow::Result<()> {
+        if job.kind == "engine.pull" {
+            let marker = self
+                .shared
+                .paths
+                .installed_markers()
+                .join(format!("{}.json", spec.id));
+            let body = serde_json::json!({
+                "engine": spec.id,
+                "installed_at": crate::util::now(),
+                "weights": spec.weights,
+            });
+            std::fs::create_dir_all(self.shared.paths.installed_markers())?;
+            std::fs::write(marker, serde_json::to_vec_pretty(&body)?)?;
+            tracing::info!(engine = %spec.id, "engine installed");
+            return Ok(());
+        }
+        if outputs.is_empty() {
+            bail!("the engine returned no outputs");
+        }
+        let out_dir = self.shared.paths.job_tmp(&job.id).canonicalize()?;
+        for out in outputs {
+            let path = std::path::PathBuf::from(&out.path).canonicalize()?;
+            if !path.starts_with(&out_dir) {
+                bail!("worker output {} is outside the job directory", out.path);
+            }
+            let seed = out
+                .meta
+                .get("seed")
+                .or_else(|| job.params.get("seed"))
+                .and_then(Value::as_i64);
+            let prompt = job
+                .params
+                .get("prompt")
+                .or_else(|| job.params.get("instruction"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let asset = self.shared.library.ingest(
+                &path,
+                false,
+                Provenance {
+                    job_id: Some(job.id.clone()),
+                    origin: "generated".into(),
+                    prompt,
+                    seed,
+                    engine: Some(spec.id.clone()),
+                    license: Some(spec.license.clone()),
+                    engine_commercial_ok: spec.commercial_ok,
+                    parents: job.inputs.clone(),
+                    meta: out.meta,
+                    params: Some(job.params.clone()),
+                    ..Default::default()
+                },
+            )?;
+            self.shared.emit_asset(&asset);
+        }
+        Ok(())
+    }
+}

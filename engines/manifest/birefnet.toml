@@ -1,0 +1,25 @@
+id = "birefnet"
+name = "BiRefNet background removal"
+family = "rembg"
+modality = "image"
+tasks = ["remove_background"]
+features = []
+license = "MIT"
+license_url = "https://github.com/ZhengPeng7/BiRefNet"
+commercial_ok = true
+# Measured: 8.7-15.3 GB process RSS (ONNX Runtime on the CPU; the input is always
+# resized to 1024x1024 and the lite model and disabling the CPU arena did not help).
+peak_memory_gb = 15.0
+# It reloads in ~2.5 s, so give the memory back quickly instead of after 10 minutes.
+idle_ttl_s = 30
+priority = 10
+impl = "kinokiln_worker.engines.rembg_tool:RembgEngine"
+notes = "Cuts the subject out onto transparency (PNG with alpha). Runs on CPU."
+
+# Downloaded by rembg from its GitHub release, not Hugging Face.
+[[weights]]
+repo = "rembg:birefnet-general"
+size_gb = 0.97
+
+[rembg]
+model = "birefnet-general"

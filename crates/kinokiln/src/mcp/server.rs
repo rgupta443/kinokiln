@@ -1,0 +1,750 @@
+use std::time::Duration;
+
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{
+    CallToolResult, Implementation, ProgressNotificationParam, RequestMetaObject,
+    ServerCapabilities, ServerConfig,
+};
+use rmcp::schemars::{self, JsonSchema};
+use rmcp::{ErrorData, Peer, RoleServer, ServerHandler, tool, tool_handler, tool_router};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use tokio::sync::Mutex;
+
+use super::render;
+use crate::client::{ClientError, DaemonClient};
+use crate::models::{AssetDetail, Job, NewInput, NewJob};
+use crate::paths::Paths;
+
+const INSTRUCTIONS: &str = "\
+Kinokiln is a local generative media studio running on this Mac's GPU (Apple Silicon, MLX). \
+Generation runs as queued jobs in a local daemon, one at a time. \
+Generate tools wait up to `wait_s` seconds (default 60) and return the finished assets with \
+small previews; if a job is still running they return its job id, and jobs_wait continues \
+waiting. Jobs keep running if this session ends. \
+Anything that takes an image accepts an asset id (a_...) or an absolute file path. \
+Every result includes file paths and a gallery URL the user can open. \
+Engines differ in licence: check commercial_ok before suggesting outputs for commercial use.";
+
+const DEFAULT_WAIT_S: u64 = 60;
+const MAX_WAIT_S: u64 = 600;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LoraArg {
+    /// Hugging Face repo id or absolute path to a .safetensors LoRA.
+    pub path: String,
+    /// Strength, typically 0.5-1.0.
+    #[serde(default)]
+    pub scale: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ImageGenerateArgs {
+    /// What to generate. Be concrete: subject, setting, composition, lighting, lens, mood.
+    pub prompt: String,
+    /// Engine id from engines_list. Omit to use the best installed engine for the task.
+    pub engine: Option<String>,
+    /// Aspect ratio: 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, 4:5, 5:4 or 21:9 (~1 megapixel).
+    /// Takes precedence over width/height.
+    pub aspect: Option<String>,
+    /// Width in pixels (rounded down to the engine's multiple, usually 16).
+    pub width: Option<u32>,
+    /// Height in pixels.
+    pub height: Option<u32>,
+    /// Number of images, 1-4. With a seed, image i uses seed+i.
+    pub n: Option<u32>,
+    /// Seed for reproducibility. Omit for random.
+    pub seed: Option<i64>,
+    /// Style preset id from presets_list (kind "style").
+    pub style: Option<String>,
+    /// Things to avoid (only for engines with the negative_prompt feature).
+    pub negative_prompt: Option<String>,
+    /// Reference images (asset ids or absolute paths) for engines with the reference_image
+    /// feature: a character, product, outfit or location to keep consistent.
+    pub references: Option<Vec<String>>,
+    /// LoRA adapters to apply (engines with the lora feature).
+    pub loras: Option<Vec<LoraArg>>,
+    /// Denoising steps; omit for the engine default.
+    pub steps: Option<u32>,
+    /// Extra engine-specific parameters (see the engine's defaults in engines_list).
+    pub params: Option<Map<String, Value>>,
+    /// Seconds to wait for the result (default 60, max 600). 0 returns job ids immediately.
+    pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ImageEditArgs {
+    /// The image to edit: asset id or absolute path.
+    pub image: String,
+    /// What to change, as an instruction ("make it night", "replace the mug with a red one").
+    pub instruction: String,
+    /// Extra reference images (asset ids or paths), e.g. a product or face to insert.
+    pub references: Option<Vec<String>>,
+    pub engine: Option<String>,
+    pub seed: Option<i64>,
+    pub steps: Option<u32>,
+    pub params: Option<Map<String, Value>>,
+    /// Seconds to wait for the result (default 60, max 600).
+    pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformOp {
+    /// Cut out a rectangle (x, y, width, height). Instant.
+    Crop,
+    /// Resize to width and/or height, or by scale. Instant, no AI.
+    Resize,
+    /// AI upscale (SeedVR2). Output is capped at about 4.2 MP (e.g. 2048x2048); a larger
+    /// scale is reduced and the result meta says so.
+    Upscale,
+    /// Cut the subject out onto transparency (needs an engine with remove_background).
+    RemoveBackground,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ImageTransformArgs {
+    /// Asset id or absolute path.
+    pub image: String,
+    pub op: TransformOp,
+    pub x: Option<u32>,
+    pub y: Option<u32>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// Resize/upscale factor, e.g. 2.0.
+    pub scale: Option<f64>,
+    pub engine: Option<String>,
+    pub params: Option<Map<String, Value>>,
+    pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct JobsWaitArgs {
+    pub job_ids: Vec<String>,
+    /// Seconds to wait (default 60, max 600).
+    pub timeout_s: Option<u64>,
+    /// Include image previews of finished assets (default true).
+    pub previews: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct JobsListArgs {
+    /// queued, loading, running, succeeded, failed, cancelled or interrupted.
+    pub status: Option<String>,
+    /// Default 20.
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct JobsCancelArgs {
+    pub job_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EnginesListArgs {
+    /// image, video or audio.
+    pub modality: Option<String>,
+    /// e.g. t2i, edit, upscale, remove_background.
+    pub task: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AssetsSearchArgs {
+    /// Matches prompt, title, tags or an exact asset id.
+    pub query: Option<String>,
+    /// image, video or audio.
+    pub kind: Option<String>,
+    pub tag: Option<String>,
+    /// Default 20.
+    pub limit: Option<usize>,
+    /// Include small thumbnails of the first results (default false).
+    pub thumbnails: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AssetsGetArgs {
+    pub asset_id: String,
+    /// Include a preview image (default true).
+    pub preview: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AssetsImportArgs {
+    /// Absolute path of an image, video or audio file. The file is copied into the library.
+    pub path: String,
+    pub title: Option<String>,
+    pub tags: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AssetsUpdateArgs {
+    pub asset_id: String,
+    pub title: Option<String>,
+    /// Replaces the tag list.
+    pub tags: Option<Vec<String>>,
+    /// 0-5.
+    pub rating: Option<i64>,
+    /// true hides the asset from the library (soft delete); false restores it.
+    pub delete: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EnginesPullArgs {
+    /// Engine id from engines_list.
+    pub engine: String,
+    /// Seconds to wait (default 5). Downloads usually take minutes; follow with jobs_wait.
+    pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PresetsListArgs {
+    /// Preset kind (default "style").
+    pub kind: Option<String>,
+    /// Return one preset in full.
+    pub id: Option<String>,
+}
+
+pub struct KinokilnMcp {
+    paths: Paths,
+    autostart: bool,
+    client: Mutex<Option<DaemonClient>>,
+    #[allow(dead_code, reason = "used by the tool_handler macro")]
+    tool_router: ToolRouter<Self>,
+}
+
+type ToolResult = Result<CallToolResult, ErrorData>;
+
+impl KinokilnMcp {
+    pub fn new(paths: Paths, autostart: bool) -> Self {
+        Self {
+            paths,
+            autostart,
+            client: Mutex::new(None),
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    async fn client(&self) -> Result<DaemonClient, CallToolResult> {
+        let mut guard = self.client.lock().await;
+        if let Some(c) = guard.as_ref() {
+            return Ok(c.clone());
+        }
+        match DaemonClient::connect(&self.paths, self.autostart).await {
+            Ok(c) => {
+                *guard = Some(c.clone());
+                Ok(c)
+            }
+            Err(e) => Err(render::error(format!("{e:#}"))),
+        }
+    }
+
+    /// One daemon call, reconnecting once if the daemon went away (it may have restarted).
+    async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, CallToolResult> {
+        for attempt in 0..2 {
+            let c = self.client().await?;
+            let res = match method {
+                "GET" => c.get_value(path).await,
+                "POST" => c.post_value(path, body.unwrap_or(&json!({}))).await,
+                "PATCH" => c.patch_value(path, body.unwrap_or(&json!({}))).await,
+                _ => unreachable!(),
+            };
+            match res {
+                Ok(v) => return Ok(v),
+                Err(ClientError::Unreachable(_)) if attempt == 0 => {
+                    *self.client.lock().await = None;
+                }
+                Err(e) => return Err(render::error(e.to_string())),
+            }
+        }
+        unreachable!()
+    }
+
+    async fn submit(&self, job: &NewJob) -> Result<String, CallToolResult> {
+        let body = serde_json::to_value(job).expect("serializable");
+        let v = self.call("POST", "/api/jobs", Some(&body)).await?;
+        v["job"]["id"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| render::error("the daemon returned no job id"))
+    }
+
+    async fn fetch_jobs(&self, ids: &[String]) -> Result<Vec<Job>, CallToolResult> {
+        let v = self
+            .call("GET", &format!("/api/jobs?ids={}", ids.join(",")), None)
+            .await?;
+        serde_json::from_value(v["jobs"].clone())
+            .map_err(|e| render::error(format!("bad job list: {e}")))
+    }
+
+    /// Poll until every job is finished or the wait runs out, sending MCP progress
+    /// notifications so the client can show progress (and knows we are alive).
+    async fn wait_jobs(
+        &self,
+        ids: &[String],
+        wait_s: u64,
+        meta: &RequestMetaObject,
+        peer: &Peer<RoleServer>,
+        previews: bool,
+    ) -> ToolResult {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(wait_s.min(MAX_WAIT_S));
+        let token = meta.get_progress_token();
+        let mut last_sent = -1.0;
+        let jobs = loop {
+            let jobs = match self.fetch_jobs(ids).await {
+                Ok(j) => j,
+                Err(r) => return Ok(r),
+            };
+            if jobs.iter().all(|j| j.status.is_terminal())
+                || tokio::time::Instant::now() >= deadline
+            {
+                break jobs;
+            }
+            if let Some(token) = &token {
+                let done: f64 = jobs
+                    .iter()
+                    .map(|j| {
+                        if j.status.is_terminal() {
+                            1.0
+                        } else {
+                            j.progress
+                        }
+                    })
+                    .sum();
+                let pct = (done / jobs.len().max(1) as f64 * 100.0).floor();
+                if pct > last_sent {
+                    last_sent = pct;
+                    let msg = jobs
+                        .iter()
+                        .find(|j| !j.status.is_terminal())
+                        .map(|j| {
+                            format!(
+                                "{}: {}",
+                                j.status.as_str(),
+                                j.stage.clone().unwrap_or_default()
+                            )
+                        })
+                        .unwrap_or_default();
+                    let _ = peer
+                        .notify_progress(
+                            ProgressNotificationParam::new(token.clone(), pct)
+                                .with_total(100.0)
+                                .with_message(msg),
+                        )
+                        .await;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        };
+        let c = match self.client().await {
+            Ok(c) => c,
+            Err(r) => return Ok(r),
+        };
+        Ok(render::jobs_result(
+            &jobs,
+            &c.base(),
+            &c.gallery_url(),
+            previews,
+        ))
+    }
+}
+
+fn wait_of(w: Option<u64>) -> u64 {
+    w.unwrap_or(DEFAULT_WAIT_S).min(MAX_WAIT_S)
+}
+
+fn put<T: serde::Serialize>(m: &mut Map<String, Value>, k: &str, v: Option<T>) {
+    if let Some(v) = v {
+        m.insert(k.into(), json!(v));
+    }
+}
+
+macro_rules! try_tool {
+    ($e:expr) => {
+        match $e {
+            Ok(v) => v,
+            Err(r) => return Ok(r),
+        }
+    };
+}
+
+#[tool_router]
+impl KinokilnMcp {
+    #[tool(
+        description = "Daemon status: queue, loaded engines, memory use vs budget, gallery URL."
+    )]
+    async fn status(&self) -> ToolResult {
+        let v = try_tool!(self.call("GET", "/api/status", None).await);
+        Ok(render::text(&v))
+    }
+
+    #[tool(
+        description = "List generation engines with their tasks, features, licence \
+        (commercial_ok), whether they are installed, memory needs and default parameters."
+    )]
+    async fn engines_list(&self, Parameters(a): Parameters<EnginesListArgs>) -> ToolResult {
+        let mut q = vec![];
+        if let Some(m) = a.modality {
+            q.push(format!("modality={m}"));
+        }
+        if let Some(t) = a.task {
+            q.push(format!("task={t}"));
+        }
+        let v = try_tool!(
+            self.call("GET", &format!("/api/engines?{}", q.join("&")), None)
+                .await
+        );
+        Ok(render::text(&v))
+    }
+
+    #[tool(
+        description = "Download and install an engine's weights (often 5-35 GB, so this \
+        can take a long time). Runs as a job with download progress; returns after wait_s \
+        (default 5) with the job id to follow with jobs_wait. Ask the user before pulling \
+        large engines."
+    )]
+    async fn engines_pull(
+        &self,
+        Parameters(a): Parameters<EnginesPullArgs>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> ToolResult {
+        let job = NewJob {
+            kind: "engine.pull".into(),
+            engine: Some(a.engine),
+            ..Default::default()
+        };
+        let id = try_tool!(self.submit(&job).await);
+        self.wait_jobs(
+            &[id],
+            a.wait_s.unwrap_or(5).min(MAX_WAIT_S),
+            &meta,
+            &peer,
+            false,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Generate images from a text prompt (optionally guided by reference \
+        images, a style preset or LoRAs). Waits up to wait_s seconds and returns the images with \
+        previews, or job ids to pass to jobs_wait."
+    )]
+    async fn image_generate(
+        &self,
+        Parameters(a): Parameters<ImageGenerateArgs>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> ToolResult {
+        let mut params = a.params.unwrap_or_default();
+        params.insert("prompt".into(), json!(a.prompt));
+        put(&mut params, "aspect", a.aspect);
+        put(&mut params, "width", a.width);
+        put(&mut params, "height", a.height);
+        put(&mut params, "style", a.style);
+        put(&mut params, "negative_prompt", a.negative_prompt);
+        put(&mut params, "steps", a.steps);
+        if let Some(loras) = a.loras {
+            let l: Vec<Value> = loras
+                .iter()
+                .map(|l| json!({"path": l.path, "scale": l.scale.unwrap_or(1.0)}))
+                .collect();
+            params.insert("loras".into(), json!(l));
+        }
+        let inputs: Vec<NewInput> = a
+            .references
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| NewInput {
+                asset: r,
+                role: "reference".into(),
+            })
+            .collect();
+        let n = a.n.unwrap_or(1).clamp(1, 4);
+        let mut ids = Vec::new();
+        for i in 0..n {
+            let mut p = params.clone();
+            put(&mut p, "seed", a.seed.map(|s| s + i as i64));
+            let job = NewJob {
+                kind: "image.generate".into(),
+                engine: a.engine.clone(),
+                params: p,
+                inputs: inputs.clone(),
+                priority: 0,
+            };
+            ids.push(try_tool!(self.submit(&job).await));
+        }
+        self.wait_jobs(&ids, wait_of(a.wait_s), &meta, &peer, true)
+            .await
+    }
+
+    #[tool(
+        description = "Edit an existing image with a natural-language instruction, \
+        optionally using extra reference images. Returns the edited image linked to the original."
+    )]
+    async fn image_edit(
+        &self,
+        Parameters(a): Parameters<ImageEditArgs>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> ToolResult {
+        let mut params = a.params.unwrap_or_default();
+        params.insert("instruction".into(), json!(a.instruction));
+        put(&mut params, "seed", a.seed);
+        put(&mut params, "steps", a.steps);
+        let mut inputs = vec![NewInput {
+            asset: a.image,
+            role: "init".into(),
+        }];
+        inputs.extend(
+            a.references
+                .unwrap_or_default()
+                .into_iter()
+                .map(|r| NewInput {
+                    asset: r,
+                    role: "reference".into(),
+                }),
+        );
+        let job = NewJob {
+            kind: "image.edit".into(),
+            engine: a.engine,
+            params,
+            inputs,
+            priority: 0,
+        };
+        let id = try_tool!(self.submit(&job).await);
+        self.wait_jobs(&[id], wait_of(a.wait_s), &meta, &peer, true)
+            .await
+    }
+
+    #[tool(
+        description = "Crop, resize, AI-upscale or remove the background of an image. \
+        Crop and resize are instant; upscale and remove_background run on a model."
+    )]
+    async fn image_transform(
+        &self,
+        Parameters(a): Parameters<ImageTransformArgs>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> ToolResult {
+        let op = match a.op {
+            TransformOp::Crop => "crop",
+            TransformOp::Resize => "resize",
+            TransformOp::Upscale => "upscale",
+            TransformOp::RemoveBackground => "remove_background",
+        };
+        let mut params = a.params.unwrap_or_default();
+        params.insert("op".into(), json!(op));
+        put(&mut params, "x", a.x);
+        put(&mut params, "y", a.y);
+        put(&mut params, "width", a.width);
+        put(&mut params, "height", a.height);
+        put(&mut params, "scale", a.scale);
+        let job = NewJob {
+            kind: "image.transform".into(),
+            engine: a.engine,
+            params,
+            inputs: vec![NewInput {
+                asset: a.image,
+                role: "init".into(),
+            }],
+            priority: 0,
+        };
+        let id = try_tool!(self.submit(&job).await);
+        self.wait_jobs(&[id], wait_of(a.wait_s), &meta, &peer, true)
+            .await
+    }
+
+    #[tool(
+        description = "Wait for jobs to finish (up to timeout_s) and return their results \
+        with previews. Use it for job ids returned by a generate call that was still running."
+    )]
+    async fn jobs_wait(
+        &self,
+        Parameters(a): Parameters<JobsWaitArgs>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> ToolResult {
+        if a.job_ids.is_empty() {
+            return Ok(render::error("job_ids is empty"));
+        }
+        self.wait_jobs(
+            &a.job_ids,
+            wait_of(a.timeout_s),
+            &meta,
+            &peer,
+            a.previews.unwrap_or(true),
+        )
+        .await
+    }
+
+    #[tool(description = "List recent jobs, newest first, optionally filtered by status.")]
+    async fn jobs_list(&self, Parameters(a): Parameters<JobsListArgs>) -> ToolResult {
+        let mut path = format!("/api/jobs?limit={}", a.limit.unwrap_or(20).min(200));
+        if let Some(s) = a.status {
+            path.push_str(&format!("&status={s}"));
+        }
+        let v = try_tool!(self.call("GET", &path, None).await);
+        let jobs: Vec<Job> = serde_json::from_value(v["jobs"].clone()).unwrap_or_default();
+        let c = try_tool!(self.client().await);
+        let list: Vec<Value> = jobs
+            .iter()
+            .map(|j| {
+                let mut s = render::job_summary(j, &c.base());
+                let prompt = j
+                    .params
+                    .get("prompt")
+                    .or_else(|| j.params.get("instruction"));
+                s["prompt"] = prompt.cloned().unwrap_or(Value::Null);
+                s
+            })
+            .collect();
+        Ok(render::text(&json!({ "jobs": list })))
+    }
+
+    #[tool(description = "Cancel queued or running jobs.")]
+    async fn jobs_cancel(&self, Parameters(a): Parameters<JobsCancelArgs>) -> ToolResult {
+        let mut out = Vec::new();
+        for id in &a.job_ids {
+            let v = try_tool!(
+                self.call("POST", &format!("/api/jobs/{id}/cancel"), None)
+                    .await
+            );
+            out.push(json!({ "job_id": id, "status": v["job"]["status"], "note": v.get("note") }));
+        }
+        Ok(render::text(
+            &json!({ "jobs": out, "note": "running jobs stop within a few seconds" }),
+        ))
+    }
+
+    #[tool(description = "Search the asset library (generated and imported media), newest first.")]
+    async fn assets_search(&self, Parameters(a): Parameters<AssetsSearchArgs>) -> ToolResult {
+        let mut q = vec![format!("limit={}", a.limit.unwrap_or(20).min(200))];
+        if let Some(t) = a.query {
+            q.push(format!("q={}", urlencode(&t)));
+        }
+        if let Some(k) = a.kind {
+            q.push(format!("kind={}", urlencode(&k)));
+        }
+        if let Some(t) = a.tag {
+            q.push(format!("tag={}", urlencode(&t)));
+        }
+        let v = try_tool!(
+            self.call("GET", &format!("/api/assets?{}", q.join("&")), None)
+                .await
+        );
+        let assets: Vec<crate::models::Asset> =
+            serde_json::from_value(v["assets"].clone()).unwrap_or_default();
+        let c = try_tool!(self.client().await);
+        let list: Vec<Value> = assets
+            .iter()
+            .map(|a| {
+                let mut s = render::asset_summary(a, &c.base());
+                s["prompt"] = json!(a.prompt.as_deref().map(|p| truncate(p, 160)));
+                s["title"] = json!(a.title);
+                s["tags"] = json!(a.tags);
+                s["rating"] = json!(a.rating);
+                s["origin"] = json!(a.origin);
+                s
+            })
+            .collect();
+        let mut content = vec![rmcp::model::ContentBlock::text(render::pretty(
+            &json!({ "assets": list }),
+        ))];
+        if a.thumbnails.unwrap_or(false) {
+            content.extend(render::previews(assets.iter(), true));
+        }
+        Ok(CallToolResult::success(content))
+    }
+
+    #[tool(
+        description = "Full details of one asset: file path, prompt, seed, resolved \
+        generation parameters, licence, parents and children (lineage), plus a preview."
+    )]
+    async fn assets_get(&self, Parameters(a): Parameters<AssetsGetArgs>) -> ToolResult {
+        let v = try_tool!(
+            self.call("GET", &format!("/api/assets/{}", a.asset_id), None)
+                .await
+        );
+        let detail: Option<AssetDetail> = serde_json::from_value(v.clone()).ok();
+        let mut content = vec![rmcp::model::ContentBlock::text(render::pretty(&v))];
+        if a.preview.unwrap_or(true)
+            && let Some(d) = &detail
+        {
+            content.extend(render::previews(std::iter::once(&d.asset), false));
+        }
+        Ok(CallToolResult::success(content))
+    }
+
+    #[tool(
+        description = "Copy a local file (image, video, audio) into the library so it can be \
+        edited, used as a reference, or found later. Identical files are not duplicated."
+    )]
+    async fn assets_import(&self, Parameters(a): Parameters<AssetsImportArgs>) -> ToolResult {
+        let body = json!({ "path": a.path, "title": a.title, "tags": a.tags.unwrap_or_default() });
+        let v = try_tool!(self.call("POST", "/api/assets/import", Some(&body)).await);
+        Ok(render::text(&v))
+    }
+
+    #[tool(description = "Set an asset's title, tags or rating, or soft-delete/restore it.")]
+    async fn assets_update(&self, Parameters(a): Parameters<AssetsUpdateArgs>) -> ToolResult {
+        let body =
+            json!({ "title": a.title, "tags": a.tags, "rating": a.rating, "deleted": a.delete });
+        let v = try_tool!(
+            self.call("PATCH", &format!("/api/assets/{}", a.asset_id), Some(&body))
+                .await
+        );
+        Ok(render::text(&v))
+    }
+
+    #[tool(
+        description = "List presets (kind \"style\" today): reusable prompt suffixes and \
+        parameters to pass as `style` to image_generate."
+    )]
+    async fn presets_list(&self, Parameters(a): Parameters<PresetsListArgs>) -> ToolResult {
+        let mut path = format!(
+            "/api/presets?kind={}",
+            urlencode(&a.kind.unwrap_or_else(|| "style".into()))
+        );
+        if let Some(id) = a.id {
+            path.push_str(&format!("&id={}", urlencode(&id)));
+        }
+        let v = try_tool!(self.call("GET", &path, None).await);
+        Ok(render::text(&v))
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for KinokilnMcp {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("kinokiln", crate::VERSION))
+            .with_instructions(INSTRUCTIONS)
+    }
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let t: String = s.chars().take(max).collect();
+    format!("{t}…")
+}
+
+fn urlencode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}

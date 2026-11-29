@@ -1,0 +1,5 @@
+id = "anime"
+name = "Anime illustration"
+description = "Cel-shaded anime illustration with clean line art and painted backgrounds."
+prompt_suffix = "anime illustration, clean line art, cel shading, vibrant palette, detailed painted background"
+applies_to = ["t2i", "edit"]

@@ -1,0 +1,22 @@
+# Planning notes stay local
+PLAN.md
+
+# Rust
+target/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local data and weights
+.kinokiln/
+*.safetensors
+*.gguf
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# macOS
+.DS_Store

@@ -1,0 +1,25 @@
+id = "seedvr2-3b"
+name = "SeedVR2 3B upscaler (8-bit)"
+family = "mflux"
+modality = "image"
+tasks = ["upscale"]
+features = []
+license = "Apache-2.0"
+license_url = "https://huggingface.co/numz/SeedVR2_comfyUI"
+commercial_ok = true
+# Measured: 14.7-16.2 GB for ~4 MP outputs (the worker caps output at 4.2 MP).
+peak_memory_gb = 16.5
+priority = 10
+impl = "kinokiln_worker.engines.mflux_image:SeedVR2Engine"
+notes = "One-step diffusion upscaler that restores detail. scale 2 (default) to 4."
+
+[[weights]]
+repo = "numz/SeedVR2_comfyUI"
+size_gb = 7.3
+
+[mflux]
+variant = "seedvr2_3b"
+quantize = 8
+
+[defaults]
+scale = 2.0

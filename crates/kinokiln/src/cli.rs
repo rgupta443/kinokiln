@@ -1,0 +1,315 @@
+use std::io::IsTerminal;
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+
+use crate::client::DaemonClient;
+use crate::config::Config;
+use crate::engines::Registry;
+use crate::paths::Paths;
+
+#[derive(Parser)]
+#[command(
+    name = "kinokiln",
+    version,
+    about = "Local generative media studio driven by Claude Code"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Run the daemon in the foreground.
+    Serve,
+    /// Run the MCP server on stdio (Claude Code launches this).
+    Mcp,
+    /// Start the daemon in the background if it is not running.
+    Start,
+    /// Stop the daemon.
+    Stop {
+        /// Stop even if jobs are running or queued.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Show daemon status.
+    Status,
+    /// Check the installation and report problems.
+    Doctor,
+    /// Create or update the Python worker environment (uv sync).
+    Setup,
+    /// Download and install an engine's weights.
+    Pull {
+        /// Engine id (see `kinokiln doctor`).
+        engine: String,
+    },
+    /// Generate one image end to end through the daemon and print where it went.
+    Smoke {
+        #[arg(long, default_value = "fake")]
+        engine: String,
+        #[arg(long, default_value = "a lighthouse on a cliff at dusk, cinematic")]
+        prompt: String,
+    },
+}
+
+pub fn run() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    init_tracing(&cli.cmd);
+    let paths = Paths::from_env();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async move {
+        match cli.cmd {
+            Cmd::Serve => crate::daemon::serve(paths).await,
+            Cmd::Mcp => crate::mcp::serve_stdio(paths).await,
+            Cmd::Start => {
+                let c = DaemonClient::connect(&paths, true).await?;
+                println!(
+                    "Kinokiln daemon running: {} (pid {})",
+                    c.gallery_url(),
+                    c.info.pid
+                );
+                Ok(())
+            }
+            Cmd::Stop { force } => stop(&paths, force).await,
+            Cmd::Status => {
+                let c = DaemonClient::connect(&paths, false).await?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&c.get_value("/api/status").await?)?
+                );
+                Ok(())
+            }
+            Cmd::Doctor => doctor(&paths).await,
+            Cmd::Setup => setup(&paths).await,
+            Cmd::Pull { engine } => pull(&paths, &engine).await,
+            Cmd::Smoke { engine, prompt } => smoke(&paths, &engine, &prompt).await,
+        }
+    })
+}
+
+fn init_tracing(cmd: &Cmd) {
+    use tracing_subscriber::EnvFilter;
+    let default = match cmd {
+        Cmd::Serve => "info,worker=debug",
+        _ => "warn",
+    };
+    let filter = EnvFilter::try_from_env("KINOKILN_LOG").unwrap_or_else(|_| EnvFilter::new(default));
+    // stdout is the MCP wire in `kinokiln mcp`: logs must only ever go to stderr.
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::stderr().is_terminal())
+        .init();
+}
+
+async fn stop(paths: &Paths, force: bool) -> anyhow::Result<()> {
+    let Some(c) = DaemonClient::existing(paths).await else {
+        println!("Kinokiln daemon is not running.");
+        return Ok(());
+    };
+    let path = if force {
+        "/api/shutdown?force=true"
+    } else {
+        "/api/shutdown"
+    };
+    c.post_value(path, &json!({})).await?;
+    c.wait_until_gone(Duration::from_secs(20)).await;
+    println!("Kinokiln daemon stopped.");
+    Ok(())
+}
+
+async fn setup(paths: &Paths) -> anyhow::Result<()> {
+    let cfg = Config::load_or_init(&paths.config())?;
+    let status = tokio::process::Command::new(&cfg.uv)
+        .args(["sync", "--project"])
+        .arg(paths.engines_dir())
+        .status()
+        .await
+        .context("running uv (install it with `brew install uv`)")?;
+    if !status.success() {
+        bail!("uv sync failed");
+    }
+    println!(
+        "Worker environment ready: {}",
+        paths.worker_python().display()
+    );
+    Ok(())
+}
+
+async fn doctor(paths: &Paths) -> anyhow::Result<()> {
+    let cfg = Config::load_or_init(&paths.config())?;
+    let mut problems = 0;
+    let mut check = |ok: bool, what: String| {
+        println!("{} {what}", if ok { "ok  " } else { "FAIL" });
+        if !ok {
+            problems += 1;
+        }
+    };
+    println!("home   {}", paths.home.display());
+    println!("repo   {}", paths.repo.display());
+    let uv = std::process::Command::new(&cfg.uv)
+        .arg("--version")
+        .output();
+    check(
+        uv.as_ref().is_ok_and(|o| o.status.success()),
+        format!(
+            "uv: {}",
+            uv.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_else(|e| e.to_string())
+        ),
+    );
+    check(
+        paths.worker_python().exists(),
+        format!(
+            "worker environment: {} (run `kinokiln setup`)",
+            paths.worker_python().display()
+        ),
+    );
+    let ffmpeg = std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output();
+    check(
+        ffmpeg.is_ok_and(|o| o.status.success()),
+        "ffmpeg on PATH".into(),
+    );
+    match Registry::load(&paths.manifests_dir()) {
+        Ok(reg) => {
+            check(
+                !reg.all().is_empty(),
+                format!("{} engine manifests", reg.all().len()),
+            );
+            for s in reg.all().iter().filter(|s| !s.hidden) {
+                let installed = reg.is_installed(s, paths);
+                println!(
+                    "       {:<22} {:<9} {:<28} {}",
+                    s.id,
+                    if installed { "installed" } else { "missing" },
+                    s.license,
+                    if s.commercial_ok {
+                        ""
+                    } else {
+                        "(non-commercial)"
+                    }
+                );
+            }
+        }
+        Err(e) => check(false, format!("engine manifests: {e:#}")),
+    }
+    let token = crate::paths::HfToken::detect();
+    println!(
+        "{} Hugging Face token (this shell): {}",
+        if token == crate::paths::HfToken::None {
+            "warn"
+        } else {
+            "ok  "
+        },
+        token.describe()
+    );
+    match DaemonClient::existing(paths).await {
+        Some(c) => check(
+            true,
+            format!(
+                "daemon running at {} (v{})",
+                c.gallery_url(),
+                c.info.version
+            ),
+        ),
+        None => println!("     daemon not running (starts automatically on first use)"),
+    }
+    println!(
+        "     memory budget {:.0} GB, idle unload after {} s",
+        cfg.memory_budget_gb, cfg.idle_ttl_s
+    );
+    if problems > 0 {
+        bail!("{problems} problem(s) found");
+    }
+    Ok(())
+}
+
+async fn pull(paths: &Paths, engine: &str) -> anyhow::Result<()> {
+    let c = DaemonClient::connect(paths, true).await?;
+    let v = c
+        .post_value(
+            "/api/jobs",
+            &json!({ "kind": "engine.pull", "engine": engine }),
+        )
+        .await?;
+    let id = v["job"]["id"].as_str().context("no job id")?.to_string();
+    let job = follow(&c, &id).await?;
+    println!(
+        "{engine} installed in {:.0}s",
+        job["run_s"].as_f64().unwrap_or(0.0)
+    );
+    Ok(())
+}
+
+/// Print stage changes until the job finishes; error unless it succeeded.
+async fn follow(c: &DaemonClient, id: &str) -> anyhow::Result<Value> {
+    let mut last = String::new();
+    loop {
+        let v = c.get_value(&format!("/api/jobs/{id}")).await?;
+        let job = v["job"].clone();
+        let status = job["status"].as_str().unwrap_or("?").to_string();
+        let line = format!("{status} {}", job["stage"].as_str().unwrap_or(""));
+        if line != last {
+            println!("  {line}");
+            last = line;
+        }
+        match status.as_str() {
+            "succeeded" => return Ok(job),
+            "failed" | "cancelled" | "interrupted" => {
+                bail!("job {status}: {}", job["error"].as_str().unwrap_or(""))
+            }
+            _ => tokio::time::sleep(Duration::from_millis(250)).await,
+        }
+    }
+}
+
+async fn smoke(paths: &Paths, engine: &str, prompt: &str) -> anyhow::Result<()> {
+    let c = DaemonClient::connect(paths, true).await?;
+    let started = std::time::Instant::now();
+    let v = c
+        .post_value(
+            "/api/jobs",
+            &json!({
+                "kind": "image.generate",
+                "engine": engine,
+                "params": { "prompt": prompt, "aspect": "16:9", "seed": 42 },
+            }),
+        )
+        .await?;
+    let id = v["job"]["id"].as_str().context("no job id")?.to_string();
+    println!("submitted {id} to {engine}");
+    let mut last = String::new();
+    loop {
+        let v = c.get_value(&format!("/api/jobs/{id}")).await?;
+        let job = &v["job"];
+        let status = job["status"].as_str().unwrap_or("?");
+        let line = format!("{status} {}", job["stage"].as_str().unwrap_or(""));
+        if line != last {
+            println!("  {line}");
+            last = line;
+        }
+        match status {
+            "succeeded" => {
+                let asset: &Value = &job["assets"][0];
+                println!(
+                    "ok in {:.1}s: {}\n  gallery: {}",
+                    started.elapsed().as_secs_f64(),
+                    asset["path"].as_str().unwrap_or("?"),
+                    c.gallery_url()
+                );
+                return Ok(());
+            }
+            "failed" | "cancelled" | "interrupted" => {
+                bail!("job {status}: {}", job["error"].as_str().unwrap_or(""))
+            }
+            _ => tokio::time::sleep(Duration::from_millis(250)).await,
+        }
+    }
+}

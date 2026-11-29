@@ -1,0 +1,25 @@
+# Model-free test engine: draws a labelled pattern with stepped progress. Used by tests and
+# `kinokiln smoke`; hidden from engines_list and only chosen by default when no real engine
+# is installed.
+id = "fake"
+name = "Fake test pattern"
+family = "fake"
+modality = "image"
+tasks = ["t2i", "edit"]
+features = ["reference_image"]
+license = "MIT"
+commercial_ok = true
+peak_memory_gb = 0.2
+priority = -100
+hidden = true
+impl = "kinokiln_worker.engines.fake:FakeEngine"
+weights = []
+
+[defaults]
+steps = 8
+step_delay = 0.1
+
+[limits]
+max_width = 2048
+max_height = 2048
+multiple_of = 16

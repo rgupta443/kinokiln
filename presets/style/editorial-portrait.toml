@@ -1,0 +1,5 @@
+id = "editorial-portrait"
+name = "Editorial portrait"
+description = "Magazine portrait: 85mm look, natural skin texture, controlled light, clean background."
+prompt_suffix = "editorial portrait photograph, 85mm lens, natural skin texture, soft directional window light, clean uncluttered background, magazine quality"
+applies_to = ["t2i", "edit"]
