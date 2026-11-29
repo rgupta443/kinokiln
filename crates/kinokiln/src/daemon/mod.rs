@@ -1,6 +1,7 @@
 //! `kinokiln serve`: the long-running local daemon.
 
 mod api;
+pub mod characters;
 pub mod protocol;
 mod runner;
 pub mod submit;

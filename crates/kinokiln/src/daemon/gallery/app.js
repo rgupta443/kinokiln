@@ -2,7 +2,11 @@
 "use strict";
 
 const $ = (sel) => document.querySelector(sel);
-const state = { jobs: new Map(), assets: [], kind: "", query: "", current: null };
+const state = {
+  jobs: new Map(), assets: [], characters: [], kind: "", query: "", current: null,
+  // Optional tag filter, e.g. "character:maya" (also read from ?tag= so tools can link to it).
+  tag: new URLSearchParams(location.search).get("tag") || "",
+};
 
 const api = async (path, opts = {}) => {
   const res = await fetch(path, { headers: { "content-type": "application/json" }, ...opts });
@@ -107,9 +111,54 @@ async function loadAssets() {
   const q = new URLSearchParams({ limit: "200" });
   if (state.kind) q.set("kind", state.kind);
   if (state.query) q.set("q", state.query);
+  if (state.tag) q.set("tag", state.tag);
   const { assets } = await api(`/api/assets?${q}`);
   state.assets = assets;
   renderGrid();
+}
+
+function setTag(tag) {
+  state.tag = tag;
+  const url = new URL(location.href);
+  if (tag) url.searchParams.set("tag", tag); else url.searchParams.delete("tag");
+  history.replaceState(null, "", url);
+  renderTagFilter();
+  renderCharacters();
+  loadAssets();
+}
+
+function renderTagFilter() {
+  const b = $("#tag-filter");
+  b.hidden = !state.tag;
+  const c = state.characters.find((x) => `character:${x.id}` === state.tag);
+  b.textContent = state.tag ? `${c ? c.name : state.tag} ✕` : "";
+}
+
+// ---- characters --------------------------------------------------------------------
+
+async function loadCharacters() {
+  const { characters } = await api("/api/characters");
+  state.characters = characters;
+  renderCharacters();
+  renderTagFilter();
+}
+
+function renderCharacters() {
+  const box = $("#chars");
+  box.hidden = state.characters.length === 0;
+  box.replaceChildren(...state.characters.map((c) => {
+    const tag = `character:${c.id}`;
+    const cover = c.refs?.[0]?.asset_id;
+    return el("button", {
+      class: `char${state.tag === tag ? " on" : ""}`,
+      title: c.description || c.name,
+      onclick: () => setTag(state.tag === tag ? "" : tag),
+    },
+      cover ? el("img", { src: `/thumbs/${cover}`, alt: "" }) : el("span", { class: "char-blank" }, c.name.slice(0, 1)),
+      el("span", { class: "char-name" }, c.name),
+      el("span", { class: "char-sub muted" }, `${c.images} image${c.images === 1 ? "" : "s"} · ${c.refs.length} ref${c.refs.length === 1 ? "" : "s"}`),
+    );
+  }));
 }
 
 function renderGrid() {
@@ -131,6 +180,7 @@ function assetCard(a) {
 function matchesFilter(a) {
   if (a.deleted_at) return false;
   if (state.kind && a.kind !== state.kind) return false;
+  if (state.tag && !(a.tags || []).includes(state.tag)) return false;
   if (state.query) {
     const hay = `${a.prompt || ""} ${a.title || ""} ${(a.tags || []).join(" ")} ${a.id}`.toLowerCase();
     if (!hay.includes(state.query.toLowerCase())) return false;
@@ -157,6 +207,7 @@ async function openAsset(id) {
     ["Seed", d.seed],
     ["Licence", `${d.license || "unknown"}${d.commercial_ok ? "" : " (non-commercial)"}`],
     ["Created", new Date(d.created_at * 1000).toLocaleString()],
+    ["Character", d.character_id],
     ["Tags", d.tags?.length ? d.tags.join(", ") : null],
     ["Path", d.path],
   ].filter(([, v]) => v !== null && v !== undefined);
@@ -197,7 +248,7 @@ async function rate(id, rating) {
 
 function connectEvents() {
   const es = new EventSource("/api/events");
-  es.onopen = () => { setConn(true); loadJobs(); loadAssets(); };
+  es.onopen = () => { setConn(true); loadJobs(); loadAssets(); loadCharacters().catch(() => {}); };
   es.onerror = () => setConn(false);
   es.onmessage = (msg) => {
     const ev = JSON.parse(msg.data);
@@ -210,6 +261,7 @@ function connectEvents() {
       else if (matchesFilter(ev.asset)) state.assets.unshift(ev.asset);
       state.assets = state.assets.filter(matchesFilter);
       renderGrid();
+      if (ev.asset.character_id) loadCharacters().catch(() => {}); // image counts
     }
   };
 }
@@ -228,6 +280,7 @@ $("#kind").addEventListener("click", (e) => {
   for (const x of $("#kind").children) x.classList.toggle("on", x === b);
   loadAssets();
 });
+$("#tag-filter").addEventListener("click", () => setTag(""));
 $("#d-close").addEventListener("click", () => $("#detail").close());
 $("#detail").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 

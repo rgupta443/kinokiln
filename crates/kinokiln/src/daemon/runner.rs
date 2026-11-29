@@ -662,6 +662,17 @@ impl Runner {
                 .or_else(|| job.params.get("instruction"))
                 .and_then(Value::as_str)
                 .map(str::to_string);
+            let characters: Vec<String> = job
+                .params
+                .get("characters")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
             let asset = self.shared.library.ingest(
                 &path,
                 false,
@@ -674,6 +685,11 @@ impl Runner {
                     license: Some(spec.license.clone()),
                     engine_commercial_ok: spec.commercial_ok,
                     parents: job.inputs.clone(),
+                    tags: characters
+                        .iter()
+                        .map(|c| format!("character:{c}"))
+                        .collect(),
+                    character_id: characters.first().cloned(),
                     meta: out.meta,
                     params: Some(job.params.clone()),
                     ..Default::default()

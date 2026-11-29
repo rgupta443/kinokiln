@@ -20,8 +20,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_stream::wrappers::BroadcastStream;
 
-use super::{ApiError, Shared, submit};
-use crate::models::{AssetDetail, JobStatus, NewJob, Status};
+use super::{ApiError, Shared, characters, submit};
+use crate::models::{AssetDetail, CharacterSave, JobStatus, NewJob, Status};
 use crate::presets::Preset;
 use crate::store::{AssetQuery, AssetUpdate};
 
@@ -44,6 +44,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/assets/import", post(import_asset))
         .route("/api/assets/{id}", get(get_asset).patch(update_asset))
         .route("/api/presets", get(list_presets))
+        .route("/api/characters", get(list_characters).post(save_character))
+        .route("/api/characters/{id}", get(get_character))
         .route("/api/events", get(events))
         .route("/api/shutdown", post(shutdown))
         .route("/files/{id}", get(file))
@@ -241,6 +243,44 @@ async fn get_asset(State(s): State<AppState>, Path(id): Path<String>) -> ApiResu
         asset,
         job_params,
     }))
+}
+
+async fn list_characters(State(s): State<AppState>) -> ApiResult<Value> {
+    let shared = s.clone();
+    let list = tokio::task::spawn_blocking(move || {
+        shared
+            .store
+            .list_characters()?
+            .into_iter()
+            .map(|c| characters::detail(&shared, c))
+            .collect::<Result<Vec<_>, ApiError>>()
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow::anyhow!("listing characters: {e}")))??;
+    Ok(Json(json!({ "characters": list })))
+}
+
+async fn get_character(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    let c = characters::get(&s, &id)?;
+    Ok(Json(json!({ "character": characters::detail(&s, c)? })))
+}
+
+async fn save_character(
+    State(s): State<AppState>,
+    Json(req): Json<CharacterSave>,
+) -> ApiResult<Value> {
+    let shared = s.clone();
+    // Saving may import reference files from disk.
+    let saved = tokio::task::spawn_blocking(move || -> Result<Value, ApiError> {
+        let id = req.id.clone();
+        Ok(match characters::save(&shared, req)? {
+            Some(c) => json!({ "character": characters::detail(&shared, c)? }),
+            None => json!({ "deleted": id }),
+        })
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow::anyhow!("saving character: {e}")))??;
+    Ok(Json(saved))
 }
 
 #[derive(Deserialize)]

@@ -6,8 +6,11 @@ GPU, with Claude Code as the interface through the `kinokiln` MCP server.
 ## Using Kinokiln from Claude Code
 
 - Tools are on the `kinokiln` MCP server: `image_generate`, `image_edit`, `image_transform`,
-  `jobs_wait`, `jobs_list`, `jobs_cancel`, `assets_*`, `engines_list`, `presets_list`,
-  `status`.
+  `jobs_wait`, `jobs_list`, `jobs_cancel`, `assets_*`, `characters_list`,
+  `character_save`, `engines_list`, `presets_list`, `status`.
+- Characters (saved people, mascots or products) keep a subject consistent: pass
+  `characters: ["<id>"]` to `image_generate` / `image_edit`. See the `kinokiln-characters`
+  skill.
 - Generation is queued and runs one job at a time. Calls wait up to `wait_s` (default 60 s);
   if a job is still running, call `jobs_wait` with the returned ids instead of resubmitting.
 - Pass images as asset ids (`a_...`) or absolute paths; paths are imported automatically.
@@ -19,6 +22,7 @@ GPU, with Claude Code as the interface through the `kinokiln` MCP server.
 - `crates/kinokiln/` - the Rust binary: daemon (`serve`), MCP server (`mcp`), CLI.
   - `daemon/runner.rs` - queue, worker supervision, memory budget, cancel.
   - `daemon/submit.rs` - request -> job (engine choice, licence gating, params, seed).
+  - `daemon/characters.rs` - saving characters; turning them into references + prompt text.
   - `daemon/api.rs` + `daemon/gallery/` - HTTP API and the gallery page (embedded).
   - `mcp/server.rs` - MCP tool definitions; `mcp/render.rs` - result formatting.
   - `library.rs`, `media.rs`, `store.rs` - assets on disk, native image ops, SQLite.

@@ -156,3 +156,21 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .lineage img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; cursor: pointer; border: 1px solid var(--line); }
 pre { font-size: 12px; background: var(--bg); padding: 10px; border-radius: 8px; overflow: auto; max-height: 300px; margin: 8px 0 0; }
 summary { cursor: pointer; color: var(--muted); }
+
+/* characters strip */
+.tag-filter { border-radius: 999px; padding: 4px 12px; color: var(--accent); border-color: var(--accent); }
+.chars { display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 14px; }
+.char {
+  display: grid; grid-template-columns: 44px auto; grid-template-rows: auto auto;
+  column-gap: 10px; align-items: center; text-align: left;
+  padding: 6px 12px 6px 6px; border-radius: var(--radius); flex: none;
+}
+.char img, .char-blank {
+  grid-row: 1 / span 2; width: 44px; height: 44px; border-radius: 8px; object-fit: cover;
+}
+.char-blank {
+  display: grid; place-items: center; background: var(--line); color: var(--muted); font-weight: 600;
+}
+.char-name { font-weight: 600; }
+.char-sub { font-size: 12px; }
+.char.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }

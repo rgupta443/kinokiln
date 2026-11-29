@@ -391,6 +391,8 @@ async fn mcp_tools_end_to_end() {
         "assets_import",
         "assets_update",
         "presets_list",
+        "characters_list",
+        "character_save",
     ] {
         assert!(
             tools.contains(&name.to_string()),
@@ -524,5 +526,210 @@ async fn mcp_tools_end_to_end() {
     assert_eq!(text_of(&r)["jobs"].as_array().unwrap().len(), 3);
 
     client.cancel().await.unwrap();
+    e.daemon.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn characters_end_to_end() {
+    let e = env().await;
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let server = KinokilnMcp::new(e.paths.clone(), false);
+    tokio::spawn(async move {
+        let running = server.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let client = ().serve(client_io).await.unwrap();
+    let call = |name: &'static str, a: Value| {
+        let client = &client;
+        async move {
+            client
+                .call_tool(CallToolRequestParams::new(name).with_arguments(args(a)))
+                .await
+                .unwrap()
+        }
+    };
+
+    // Two images to use as references: one by asset id, one by file path.
+    let r = call(
+        "image_generate",
+        json!({ "prompt": "portrait of a woman", "engine": "fake", "n": 2, "seed": 1,
+                "params": { "steps": 1, "step_delay": 0.0 } }),
+    )
+    .await;
+    let body = text_of(&r);
+    let face = body["jobs"][0]["assets"][0]["asset_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let body_path = body["jobs"][1]["assets"][0]["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let body_id = body["jobs"][1]["assets"][0]["asset_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let r = call("characters_list", json!({})).await;
+    assert_eq!(text_of(&r)["characters"], json!([]));
+
+    let r = call(
+        "character_save",
+        json!({ "name": "Maya Chen", "description": "woman in her thirties, short curly red hair.",
+                "refs": [{ "image": face, "label": "face" }, { "image": body_path, "label": "full body" }] }),
+    )
+    .await;
+    assert_ne!(r.is_error, Some(true), "{:?}", text_of(&r));
+    let c = text_of(&r);
+    assert_eq!(c["id"], "maya-chen");
+    assert_eq!(
+        c["refs"][1]["asset_id"], body_id,
+        "a path is resolved to its existing asset"
+    );
+    assert_eq!(c["refs"][0]["label"], "face");
+    assert_eq!(images_of(&r), 2, "reference previews");
+
+    // The same name again is a conflict, not a silent overwrite.
+    let r = call("character_save", json!({ "name": "Maya Chen" })).await;
+    assert_eq!(r.is_error, Some(true));
+
+    // Generate with the character: refs become inputs, the prompt says who is who.
+    let r = call(
+        "image_generate",
+        json!({ "prompt": "Maya Chen reading in a cafe", "characters": ["maya-chen"],
+                "params": { "steps": 1, "step_delay": 0.0 } }),
+    )
+    .await;
+    let body = text_of(&r);
+    assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+    assert_eq!(
+        body["jobs"][0]["engine"], "fake",
+        "picked an engine that takes references"
+    );
+    let job_id = body["jobs"][0]["job_id"].as_str().unwrap().to_string();
+    let made = body["jobs"][0]["assets"][0]["asset_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let j = job(&e.client, &job_id).await;
+    let prompt = j["params"]["prompt"].as_str().unwrap();
+    assert!(
+        prompt.ends_with(
+            "Maya Chen reading in a cafe. Maya Chen is the subject shown in images 1 and 2: \
+             woman in her thirties, short curly red hair."
+        ),
+        "{prompt}"
+    );
+    assert_eq!(
+        j["params"]["prompt_original"],
+        "Maya Chen reading in a cafe"
+    );
+    assert_eq!(j["params"]["characters"], json!(["maya-chen"]));
+    let roles: Vec<(&str, &str)> = j["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["asset_id"].as_str().unwrap(), i["role"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        roles,
+        [
+            (face.as_str(), "reference"),
+            (body_id.as_str(), "reference")
+        ]
+    );
+
+    let a = e
+        .client
+        .get_value(&format!("/api/assets/{made}"))
+        .await
+        .unwrap();
+    assert_eq!(a["character_id"], "maya-chen");
+    assert_eq!(a["tags"], json!(["character:maya-chen"]));
+    assert_eq!(
+        a["parents"].as_array().unwrap().len(),
+        2,
+        "lineage to the references"
+    );
+    let r = call("assets_search", json!({ "tag": "character:maya-chen" })).await;
+    assert_eq!(text_of(&r)["assets"].as_array().unwrap().len(), 1);
+
+    // Edit with the character: the edited image stays image 1.
+    let r = call(
+        "image_edit",
+        json!({ "image": made, "instruction": "put Maya Chen at the window", "characters": ["maya-chen"],
+                "engine": "fake", "params": { "steps": 1, "step_delay": 0.0 } }),
+    )
+    .await;
+    let body = text_of(&r);
+    assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+    let j = job(&e.client, body["jobs"][0]["job_id"].as_str().unwrap()).await;
+    assert!(
+        j["params"]["instruction"]
+            .as_str()
+            .unwrap()
+            .contains("shown in images 2 and 3")
+    );
+    assert_eq!(j["inputs"][0]["role"], "init");
+
+    // Update: drop a reference, change the description; list shows the image count.
+    let r = call(
+        "character_save",
+        json!({ "id": "maya-chen", "remove_refs": [body_id], "description": "red curly hair" }),
+    )
+    .await;
+    let c = text_of(&r);
+    assert_eq!(c["refs"].as_array().unwrap().len(), 1);
+    assert_eq!(c["description"], "red curly hair");
+    let r = call("characters_list", json!({})).await;
+    let list = text_of(&r);
+    assert_eq!(list["characters"][0]["images"], 2);
+    assert_eq!(images_of(&r), 1);
+
+    // Errors are clear.
+    let r = call(
+        "image_generate",
+        json!({ "prompt": "x", "characters": ["nobody"], "engine": "fake" }),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(format!("{:?}", text_of(&r)).contains("unknown character"));
+    let r = call(
+        "image_transform",
+        json!({ "image": made, "op": "crop", "width": 10, "height": 10 }),
+    )
+    .await;
+    assert_ne!(r.is_error, Some(true), "transform is unaffected");
+    let err = e
+        .client
+        .post_value(
+            "/api/jobs",
+            &json!({ "kind": "image.transform", "params": { "op": "crop", "width": 5, "height": 5 },
+                     "inputs": [{ "asset": made, "role": "init" }], "characters": ["maya-chen"] }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("characters apply to image generation"),
+        "{err}"
+    );
+
+    // Delete: the record goes, the images stay.
+    let r = call(
+        "character_save",
+        json!({ "id": "maya-chen", "delete": true }),
+    )
+    .await;
+    assert_ne!(r.is_error, Some(true));
+    let r = call("characters_list", json!({})).await;
+    assert_eq!(text_of(&r)["characters"], json!([]));
+    assert!(
+        e.client
+            .get_value(&format!("/api/assets/{made}"))
+            .await
+            .is_ok()
+    );
+
     e.daemon.stop().await.unwrap();
 }

@@ -10,10 +10,11 @@ use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
-use crate::models::{Asset, InputRef, Job, JobStatus, Lineage};
+use crate::models::{Asset, Character, InputRef, Job, JobStatus, Lineage};
 use crate::util::now;
 
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE jobs(
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,
@@ -83,7 +84,21 @@ CREATE TABLE characters(
   data TEXT NOT NULL DEFAULT '{}',
   created_at REAL NOT NULL
 );
-"#];
+"#,
+    r#"
+-- Characters were declared in v1 but never written; replace the table with the shape the
+-- character feature uses (the full record lives in `data` as JSON).
+DROP TABLE characters;
+CREATE TABLE characters(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  data TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL
+);
+CREATE INDEX assets_by_character ON assets(character_id);
+"#,
+];
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -489,6 +504,61 @@ impl Store {
         )
     }
 
+    // ---- characters -----------------------------------------------------------------
+
+    /// Insert or replace a character (the caller has validated it).
+    pub fn put_character(&self, c: &Character) -> anyhow::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO characters(id, name, data, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, data = excluded.data,
+               updated_at = excluded.updated_at",
+            params![c.id, c.name, serde_json::to_string(c)?, c.created_at, c.updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_character(&self, id: &str) -> anyhow::Result<Option<Character>> {
+        let conn = self.conn.lock().unwrap();
+        let data: Option<String> = conn
+            .query_row("SELECT data FROM characters WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        data.map(|d| serde_json::from_str(&d).context("decoding character"))
+            .transpose()
+    }
+
+    pub fn list_characters(&self) -> anyhow::Result<Vec<Character>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT data FROM characters ORDER BY updated_at DESC")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for d in rows {
+            out.push(serde_json::from_str(&d?).context("decoding character")?);
+        }
+        Ok(out)
+    }
+
+    /// Removes the character record; its generated images stay in the library.
+    pub fn delete_character(&self, id: &str) -> anyhow::Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("DELETE FROM characters WHERE id = ?1", [id])? > 0)
+    }
+
+    /// Images generated with this character (not counting soft-deleted ones). Counted by
+    /// tag, since `character_id` only holds the first character of a multi-character image.
+    pub fn character_asset_count(&self, id: &str) -> anyhow::Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        let n: i64 = conn.query_row(
+            "SELECT count(*) FROM assets WHERE deleted_at IS NULL AND EXISTS \
+               (SELECT 1 FROM json_each(assets.tags) WHERE json_each.value = ?1)",
+            [format!("character:{id}")],
+            |r| r.get(0),
+        )?;
+        Ok(n as usize)
+    }
+
     fn lineage(&self, sql: &str, id: &str) -> anyhow::Result<Vec<Lineage>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(sql)?;
@@ -734,5 +804,53 @@ mod tests {
         )
         .unwrap();
         assert_eq!(q(None, None).len(), 1);
+    }
+
+    #[test]
+    fn characters_round_trip_and_count_every_character_in_an_image() {
+        use crate::models::{Character, CharacterRef};
+        let s = Store::open_in_memory().unwrap();
+        let c = Character {
+            id: "maya".into(),
+            name: "Maya".into(),
+            description: "red hair".into(),
+            refs: vec![CharacterRef {
+                asset_id: "a_1".into(),
+                label: Some("face".into()),
+            }],
+            lora: None,
+            tags: vec![],
+            notes: None,
+            created_at: 1.0,
+            updated_at: 1.0,
+        };
+        s.put_character(&c).unwrap();
+        assert_eq!(s.get_character("maya").unwrap(), Some(c.clone()));
+        let mut c2 = c.clone();
+        c2.id = "leo".into();
+        c2.name = "Leo".into();
+        c2.updated_at = 2.0;
+        s.put_character(&c2).unwrap();
+        let ids: Vec<String> = s
+            .list_characters()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(ids, ["leo", "maya"], "most recently updated first");
+
+        // A two-character image counts for both, though character_id names only the first.
+        let mut a = asset(None, "Maya and Leo", &["character:maya", "character:leo"]);
+        a.character_id = Some("maya".into());
+        s.insert_asset(&a, &[]).unwrap();
+        s.insert_asset(&asset(None, "Leo alone", &["character:leo"]), &[])
+            .unwrap();
+        assert_eq!(s.character_asset_count("maya").unwrap(), 1);
+        assert_eq!(s.character_asset_count("leo").unwrap(), 2);
+        assert_eq!(s.character_asset_count("mayan").unwrap(), 0);
+
+        assert!(s.delete_character("maya").unwrap());
+        assert!(!s.delete_character("maya").unwrap());
+        assert_eq!(s.get_character("maya").unwrap(), None);
     }
 }

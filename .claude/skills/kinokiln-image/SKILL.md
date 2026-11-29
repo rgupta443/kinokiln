@@ -15,6 +15,7 @@ Results come back with previews; the user also sees them live in the gallery (th
 |---|---|---|
 | New image from a description | `image_generate` | `z-image-turbo` (fast, photoreal, good text rendering) |
 | New image that must match a person/product/outfit you have | `image_generate` with `references` | `flux2-klein-4b` (chosen automatically when references are passed) |
+| The same character across many images | `image_generate` / `image_edit` with `characters` (see the `kinokiln-characters` skill) | `flux2-klein-4b` (automatic) |
 | Change an existing image ("make it night", "swap the mug") | `image_edit` | `flux2-klein-4b` |
 | Bigger / sharper | `image_transform` op `upscale` (`scale` 2-4; output capped at ~4.2 MP, so 2x for a 1 MP image) | `seedvr2-3b` |
 | Cut-out on transparency | `image_transform` op `remove_background` | `birefnet` |

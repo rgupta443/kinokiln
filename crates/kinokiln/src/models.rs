@@ -150,6 +150,10 @@ pub struct NewJob {
     pub inputs: Vec<NewInput>,
     #[serde(default)]
     pub priority: i64,
+    /// Character ids to keep consistent: resolved to reference images (or a LoRA) and a
+    /// line in the prompt naming who is who.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub characters: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,4 +205,98 @@ pub struct DaemonInfo {
 pub enum Event {
     Job { job: Box<Job> },
     Asset { asset: Box<Asset> },
+}
+
+/// A reusable character (person, mascot, product) kept consistent across generations.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Character {
+    /// Short stable id used in requests and tags (`maya`, `leo-the-dog`).
+    pub id: String,
+    pub name: String,
+    /// Appearance in a sentence or two; added to prompts that use the character.
+    #[serde(default)]
+    pub description: String,
+    /// Reference images, best first. The first ones are used when a request can only take
+    /// a few.
+    #[serde(default)]
+    pub refs: Vec<CharacterRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lora: Option<CharacterLora>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub created_at: f64,
+    #[serde(default)]
+    pub updated_at: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CharacterRef {
+    pub asset_id: String,
+    /// What this reference shows: "face", "full body", "profile", "outfit".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CharacterLora {
+    /// Hugging Face repo id or absolute path to a .safetensors file.
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// Word the LoRA was trained on; put into prompts that use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<String>,
+}
+
+/// Body of `POST /api/characters`: creates the character, or updates the fields given.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CharacterSave {
+    /// Existing id to update; for a new character it is derived from `name` when omitted.
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Replaces the reference list. Asset ids or absolute paths (imported).
+    #[serde(default)]
+    pub refs: Option<Vec<NewCharacterRef>>,
+    /// Appended to the reference list.
+    #[serde(default)]
+    pub add_refs: Vec<NewCharacterRef>,
+    /// Asset ids removed from the reference list.
+    #[serde(default)]
+    pub remove_refs: Vec<String>,
+    /// Sets the LoRA; `{"path": ""}` removes it.
+    #[serde(default)]
+    pub lora: Option<CharacterLora>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// true deletes the character (its images stay in the library).
+    #[serde(default)]
+    pub delete: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewCharacterRef {
+    /// Asset id or absolute path.
+    pub asset: String,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// A character with its reference images resolved, as the API returns it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CharacterView {
+    #[serde(flatten)]
+    pub character: Character,
+    /// The reference images, in order.
+    pub ref_assets: Vec<Asset>,
+    /// Images in the library generated with this character.
+    pub images: usize,
 }

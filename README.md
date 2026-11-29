@@ -19,8 +19,13 @@ Claude Code ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln s
 
 ## Status
 
-Image generation, editing, upscaling and background removal work end to end
-(milestones 0 and 1). Video and audio are next.
+Image generation, editing, upscaling, background removal (milestones 0 and 1) and
+consistent characters (milestone 1.5) work end to end. Video and audio are next.
+
+**Characters.** Save a person, mascot or product once (name, appearance, reference images)
+and pass `characters: ["maya"]` when generating or editing. Kinokiln adds the references and a
+line saying who is who, picks an engine that takes references, and tags the results so the
+gallery can show every image of that character. Up to two or three characters per image.
 
 | Engine | Task | Licence | Download | Measured on M4 Max (36 GB) |
 |---|---|---|---|---|

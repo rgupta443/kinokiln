@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
-use super::{ApiError, Shared};
+use super::{ApiError, Shared, characters};
 use crate::engines::EngineSpec;
 use crate::library::Provenance;
 use crate::media;
@@ -60,6 +60,11 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
         "engine.pull" => Plan::Pull,
         other => return Err(ApiError::bad(format!("unknown job kind {other:?}"))),
     };
+    if !req.characters.is_empty() && !matches!(plan, Plan::Engine { .. }) {
+        return Err(ApiError::bad(
+            "characters apply to image generation and editing only",
+        ));
+    }
 
     let mut inputs = Vec::new();
     for i in &req.inputs {
@@ -101,8 +106,13 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
 
     match plan {
         Plan::Engine { task } => {
+            let chars = characters::load(shared, &req.characters)?;
             let wants_refs = job.inputs.iter().any(|i| i.role == "reference");
-            let feature = wants_refs.then_some("reference_image");
+            let feature = if wants_refs {
+                Some("reference_image")
+            } else {
+                characters::needed_feature(&chars)
+            };
             let spec = pick_engine(shared, req.engine.as_deref(), Some(&task), feature, true)?;
             if wants_refs && !spec.has_feature("reference_image") {
                 return Err(ApiError::bad(format!(
@@ -110,7 +120,22 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
                     spec.id
                 )));
             }
-            job.params = resolve_params(shared, spec, &task, &req.params)?;
+            let mut params = req.params.clone();
+            characters::apply(spec, &task, &chars, &mut job.inputs, &mut params)?;
+            if let Some(max) = spec.limit_u32("max_input_images") {
+                let n = job
+                    .inputs
+                    .iter()
+                    .filter(|i| i.role == "init" || i.role == "reference")
+                    .count();
+                if n > max as usize {
+                    return Err(ApiError::bad(format!(
+                        "{} takes at most {max} input images per job (edited image plus references); got {n}",
+                        spec.id
+                    )));
+                }
+            }
+            job.params = resolve_params(shared, spec, &task, &params)?;
             job.engine = Some(spec.id.clone());
             shared.store.insert_job(&job)?;
             shared.wake();
@@ -252,7 +277,11 @@ fn resolve_params(
             .and_then(Value::as_str)
             .map(str::to_string)
     {
-        p.insert(format!("{prompt_key}_original"), json!(text));
+        // Characters may already have recorded the user's original wording.
+        let original = format!("{prompt_key}_original");
+        if !p.contains_key(&original) {
+            p.insert(original, json!(text));
+        }
         p.insert(prompt_key.into(), json!(format!("{text}, {suffix}")));
     }
     if matches!(task, "t2i" | "edit")

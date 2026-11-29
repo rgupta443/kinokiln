@@ -65,6 +65,9 @@ pub struct ImageGenerateArgs {
     pub references: Option<Vec<String>>,
     /// LoRA adapters to apply (engines with the lora feature).
     pub loras: Option<Vec<LoraArg>>,
+    /// Saved character ids (characters_list) to keep consistent. Mention them by name in the
+    /// prompt ("Maya pours coffee"); their reference images and descriptions are added for you.
+    pub characters: Option<Vec<String>>,
     /// Denoising steps; omit for the engine default.
     pub steps: Option<u32>,
     /// Extra engine-specific parameters (see the engine's defaults in engines_list).
@@ -81,6 +84,8 @@ pub struct ImageEditArgs {
     pub instruction: String,
     /// Extra reference images (asset ids or paths), e.g. a product or face to insert.
     pub references: Option<Vec<String>>,
+    /// Saved character ids to bring into the image ("put Maya on the bench").
+    pub characters: Option<Vec<String>>,
     pub engine: Option<String>,
     pub seed: Option<i64>,
     pub steps: Option<u32>,
@@ -195,6 +200,54 @@ pub struct EnginesPullArgs {
     pub engine: String,
     /// Seconds to wait (default 5). Downloads usually take minutes; follow with jobs_wait.
     pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CharactersListArgs {
+    /// One character in full (all reference previews). Omit to list them all.
+    pub id: Option<String>,
+    /// Include reference image previews (default true).
+    pub previews: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema, serde::Serialize)]
+pub struct CharacterRefArg {
+    /// Asset id or absolute path of a reference image.
+    pub image: String,
+    /// What it shows: "face", "full body", "profile", "outfit".
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema, serde::Serialize)]
+pub struct CharacterLoraArg {
+    /// Hugging Face repo id or absolute .safetensors path; "" removes the LoRA.
+    pub path: String,
+    pub scale: Option<f64>,
+    /// The word the LoRA was trained on.
+    pub trigger: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CharacterSaveArgs {
+    /// Id of the character to update. For a new character omit it (derived from name) or
+    /// give a short lowercase id like "maya".
+    pub id: Option<String>,
+    /// Display name, also used in prompts ("Maya").
+    pub name: Option<String>,
+    /// Appearance only, one or two sentences (age, build, face, hair, signature clothing).
+    /// It is added to every prompt that uses the character.
+    pub description: Option<String>,
+    /// Replace the reference images (best first: a clear face, then full body).
+    pub refs: Option<Vec<CharacterRefArg>>,
+    /// Append reference images.
+    pub add_refs: Option<Vec<CharacterRefArg>>,
+    /// Asset ids to drop from the references.
+    pub remove_refs: Option<Vec<String>>,
+    pub lora: Option<CharacterLoraArg>,
+    pub tags: Option<Vec<String>>,
+    pub notes: Option<String>,
+    /// true deletes the character (images made with it stay in the library).
+    pub delete: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -476,6 +529,7 @@ impl KinokilnMcp {
                 params: p,
                 inputs: inputs.clone(),
                 priority: 0,
+                characters: a.characters.clone().unwrap_or_default(),
             };
             ids.push(try_tool!(self.submit(&job).await));
         }
@@ -516,6 +570,7 @@ impl KinokilnMcp {
             params,
             inputs,
             priority: 0,
+            characters: a.characters.unwrap_or_default(),
         };
         let id = try_tool!(self.submit(&job).await);
         self.wait_jobs(&[id], wait_of(a.wait_s), &meta, &peer, true)
@@ -553,7 +608,7 @@ impl KinokilnMcp {
                 asset: a.image,
                 role: "init".into(),
             }],
-            priority: 0,
+            ..Default::default()
         };
         let id = try_tool!(self.submit(&job).await);
         self.wait_jobs(&[id], wait_of(a.wait_s), &meta, &peer, true)
@@ -700,6 +755,102 @@ impl KinokilnMcp {
                 .await
         );
         Ok(render::text(&v))
+    }
+
+    #[tool(
+        description = "Saved characters (people, mascots, products) with their descriptions \
+        and reference images. Pass an id for one character with all its reference previews."
+    )]
+    async fn characters_list(&self, Parameters(a): Parameters<CharactersListArgs>) -> ToolResult {
+        let c = try_tool!(self.client().await);
+        let details: Vec<crate::models::CharacterView> = match &a.id {
+            Some(id) => {
+                let v = try_tool!(
+                    self.call("GET", &format!("/api/characters/{}", urlencode(id)), None)
+                        .await
+                );
+                vec![try_tool!(
+                    serde_json::from_value(v["character"].clone())
+                        .map_err(|e| render::error(format!("bad character: {e}")))
+                )]
+            }
+            None => {
+                let v = try_tool!(self.call("GET", "/api/characters", None).await);
+                try_tool!(
+                    serde_json::from_value(v["characters"].clone())
+                        .map_err(|e| render::error(format!("bad character list: {e}")))
+                )
+            }
+        };
+        let list: Vec<Value> = details
+            .iter()
+            .map(|d| render::character(d, &c.base()))
+            .collect();
+        let body = if a.id.is_some() {
+            list.into_iter().next().unwrap_or(Value::Null)
+        } else {
+            json!({
+                "characters": list,
+                "note": if details.is_empty() {
+                    "No characters yet: create one with character_save."
+                } else {
+                    "Use them with image_generate/image_edit characters: [id]."
+                },
+            })
+        };
+        let mut content = vec![rmcp::model::ContentBlock::text(render::pretty(&body))];
+        if a.previews.unwrap_or(true) {
+            // One reference each for a listing; up to four of one character's.
+            let refs: Vec<&crate::models::Asset> = if a.id.is_some() {
+                details.iter().flat_map(|d| d.ref_assets.iter()).collect()
+            } else {
+                details
+                    .iter()
+                    .filter_map(|d| d.ref_assets.first())
+                    .collect()
+            };
+            content.extend(render::previews(refs.into_iter(), true));
+        }
+        Ok(CallToolResult::success(content))
+    }
+
+    #[tool(
+        description = "Create a character, or update one (only the fields given change). \
+        A character has a name, an appearance description and reference images; pass it as \
+        characters: [id] to image_generate or image_edit to keep it consistent across images."
+    )]
+    async fn character_save(&self, Parameters(a): Parameters<CharacterSaveArgs>) -> ToolResult {
+        let refs = |r: Vec<CharacterRefArg>| -> Vec<Value> {
+            r.into_iter()
+                .map(|r| json!({"asset": r.image, "label": r.label}))
+                .collect()
+        };
+        let body = json!({
+            "id": a.id,
+            "name": a.name,
+            "description": a.description,
+            "refs": a.refs.map(refs),
+            "add_refs": a.add_refs.map(refs).unwrap_or_default(),
+            "remove_refs": a.remove_refs.unwrap_or_default(),
+            "lora": a.lora,
+            "tags": a.tags,
+            "notes": a.notes,
+            "delete": a.delete.unwrap_or(false),
+        });
+        let v = try_tool!(self.call("POST", "/api/characters", Some(&body)).await);
+        if v.get("deleted").is_some() {
+            return Ok(render::text(&v));
+        }
+        let d: crate::models::CharacterView = try_tool!(
+            serde_json::from_value(v["character"].clone())
+                .map_err(|e| render::error(format!("bad character: {e}")))
+        );
+        let c = try_tool!(self.client().await);
+        let mut content = vec![rmcp::model::ContentBlock::text(render::pretty(
+            &render::character(&d, &c.base()),
+        ))];
+        content.extend(render::previews(d.ref_assets.iter(), true));
+        Ok(CallToolResult::success(content))
     }
 
     #[tool(

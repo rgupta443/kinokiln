@@ -4,7 +4,7 @@ use base64::Engine as _;
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Value, json};
 
-use crate::models::{Asset, Job};
+use crate::models::{Asset, CharacterView, Job};
 
 /// At most this many inline images per tool result.
 pub const MAX_PREVIEWS: usize = 4;
@@ -101,6 +101,35 @@ pub fn jobs_result(jobs: &[Job], base: &str, gallery: &str, with_previews: bool)
     } else {
         CallToolResult::success(content)
     }
+}
+
+/// A character as tools show it: what it is, its references (with paths), how to use it.
+pub fn character(d: &CharacterView, base: &str) -> Value {
+    let c = &d.character;
+    let refs: Vec<Value> = c
+        .refs
+        .iter()
+        .map(|r| {
+            let path = d
+                .ref_assets
+                .iter()
+                .find(|a| a.id == r.asset_id)
+                .map(|a| a.path.clone());
+            json!({ "asset_id": r.asset_id, "label": r.label, "path": path })
+        })
+        .collect();
+    json!({
+        "id": c.id,
+        "name": c.name,
+        "description": c.description,
+        "refs": refs,
+        "lora": c.lora,
+        "tags": c.tags,
+        "notes": c.notes,
+        "images": d.images,
+        "images_url": format!("{base}/?tag=character:{}", c.id),
+        "use": format!("characters: [\"{}\"] in image_generate or image_edit", c.id),
+    })
 }
 
 pub fn text(v: &Value) -> CallToolResult {
