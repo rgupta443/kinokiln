@@ -1,0 +1,5 @@
+id = "fpv-drone"
+name = "FPV drone"
+description = "Fast, low, swooping flight forward through the scene."
+prompt_suffix = "a fast FPV drone shot flying low and forward through the scene with smooth banking turns"
+applies_to = ["t2v", "i2v"]

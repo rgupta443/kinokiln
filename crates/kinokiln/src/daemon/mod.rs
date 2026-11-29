@@ -21,7 +21,7 @@ use crate::engines::Registry;
 use crate::library::Library;
 use crate::models::{Asset, DaemonInfo, Event, LoadedEngine};
 use crate::paths::Paths;
-use crate::presets::Presets;
+use crate::presets::PresetStore;
 use crate::store::Store;
 use crate::util::{now, random_token};
 pub use runner::Control;
@@ -40,7 +40,7 @@ pub struct Shared {
     pub store: Arc<Store>,
     pub library: Library,
     pub registry: Registry,
-    pub presets: Presets,
+    pub presets: PresetStore,
     pub events: broadcast::Sender<Event>,
     pub ctl: mpsc::UnboundedSender<Control>,
     pub runtime: RwLock<Runtime>,
@@ -156,7 +156,7 @@ pub async fn start(paths: Paths, cfg: Config) -> anyhow::Result<DaemonHandle> {
         tracing::warn!("{interrupted} job(s) were interrupted by the previous shutdown");
     }
     let registry = Registry::load(&paths.manifests_dir())?;
-    let presets = Presets::load(&paths)?;
+    let presets = PresetStore::load(&paths)?;
     let library = Library::new(paths.clone(), store.clone());
 
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", cfg.port))

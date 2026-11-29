@@ -1,0 +1,5 @@
+id = "static"
+name = "Static"
+description = "Locked-off tripod shot; only the subject moves."
+prompt_suffix = "the camera is locked off on a tripod and does not move"
+applies_to = ["t2v", "i2v"]

@@ -38,6 +38,10 @@ pub struct EngineSpec {
     #[serde(default)]
     pub license_url: Option<String>,
     pub commercial_ok: bool,
+    /// Conditions on commercial use (e.g. a revenue threshold), shown with the engine and
+    /// copied onto every asset it makes.
+    #[serde(default)]
+    pub license_conditions: Option<String>,
     /// Estimated peak unified memory while generating, in GB.
     pub peak_memory_gb: f64,
     /// Higher wins when choosing a default engine for a task.
@@ -95,6 +99,8 @@ pub struct EngineInfo {
     pub license: String,
     pub license_url: Option<String>,
     pub commercial_ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license_conditions: Option<String>,
     pub installed: bool,
     /// False if the licence is non-commercial and `allow_noncommercial` is off.
     pub allowed: bool,
@@ -165,6 +171,7 @@ impl Registry {
             license: spec.license.clone(),
             license_url: spec.license_url.clone(),
             commercial_ok: spec.commercial_ok,
+            license_conditions: spec.license_conditions.clone(),
             installed: self.is_installed(spec, paths),
             allowed: self.is_allowed(spec, cfg),
             peak_memory_gb: spec.peak_memory_gb,
@@ -211,6 +218,7 @@ pub(crate) mod tests {
             license: "MIT".into(),
             license_url: None,
             commercial_ok,
+            license_conditions: None,
             peak_memory_gb: 1.0,
             priority,
             idle_ttl_s: None,

@@ -1,0 +1,5 @@
+id = "dolly-in"
+name = "Dolly in"
+description = "Slow push toward the subject; builds intimacy or tension."
+prompt_suffix = "the camera slowly dollies in toward the subject in one smooth continuous move"
+applies_to = ["t2v", "i2v"]

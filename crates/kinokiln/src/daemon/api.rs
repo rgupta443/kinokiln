@@ -350,16 +350,16 @@ async fn list_presets(
     Query(q): Query<PresetsQuery>,
 ) -> ApiResult<Value> {
     let kind = q.kind.unwrap_or_else(|| "style".into());
+    let presets = s.presets.current();
     if let Some(id) = q.id {
-        let p = s
-            .presets
+        let p = presets
             .get(&kind, &id)
             .ok_or_else(|| ApiError::not_found(format!("no {kind} preset {id:?}")))?;
         return Ok(Json(json!({ "preset": p })));
     }
-    let list: Vec<&Preset> = s.presets.list(&kind);
+    let list: Vec<&Preset> = presets.list(&kind);
     Ok(Json(
-        json!({ "kind": kind, "kinds": s.presets.kinds(), "presets": list }),
+        json!({ "kind": kind, "kinds": presets.kinds(), "presets": list }),
     ))
 }
 

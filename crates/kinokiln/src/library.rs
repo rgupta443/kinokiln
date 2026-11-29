@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
+use image::DynamicImage;
 use serde_json::{Value, json};
 
 use crate::media;
@@ -85,6 +86,30 @@ impl Library {
             thumb = Some(path_str(&t));
             preview = Some(path_str(&p));
         }
+        let mut duration_s = None;
+        let mut video_meta = None;
+        if kind == "video" {
+            let info = crate::video::probe(&dest)?;
+            width = Some(info.width);
+            height = Some(info.height);
+            duration_s = Some(info.duration_s);
+            // A poster for the gallery grid, a contact sheet (frames across the clip) as the
+            // preview, which is what Claude sees.
+            let (poster, sheet) = crate::video::poster_and_sheet(&dest, &info)?;
+            let t = self.paths.thumbs().join(format!("{id}.jpg"));
+            media::write_jpeg_fit(&poster, media::THUMB_MAX, 82, &t)?;
+            let p = self.paths.previews().join(format!("{id}.jpg"));
+            media::write_jpeg_fit(&DynamicImage::ImageRgb8(sheet), media::PREVIEW_MAX, 85, &p)?;
+            thumb = Some(path_str(&t));
+            preview = Some(path_str(&p));
+            video_meta = Some(json!({
+                "fps": (info.fps * 1000.0).round() / 1000.0,
+                "frames": info.frames,
+                "codec": info.codec,
+                "has_audio": info.has_audio,
+                "preview": "contact sheet: 4 frames across the clip, left to right then top to bottom",
+            }));
+        }
 
         let mut parents_ok = true;
         for p in &prov.parents {
@@ -104,7 +129,7 @@ impl Library {
             mime: mime.into(),
             width,
             height,
-            duration_s: None,
+            duration_s,
             job_id: prov.job_id.clone(),
             origin: prov.origin.clone(),
             prompt: prov.prompt.clone(),
@@ -117,10 +142,18 @@ impl Library {
             rating: None,
             character_id: prov.character_id.clone(),
             project: None,
-            meta: if prov.meta.is_null() {
-                json!({})
-            } else {
-                prov.meta.clone()
+            meta: {
+                let mut m = if prov.meta.is_null() {
+                    json!({})
+                } else {
+                    prov.meta.clone()
+                };
+                if let (Some(vm), Some(obj)) = (video_meta, m.as_object_mut()) {
+                    for (k, v) in vm.as_object().into_iter().flatten() {
+                        obj.entry(k.clone()).or_insert(v.clone());
+                    }
+                }
+                m
             },
             created_at,
             deleted_at: None,

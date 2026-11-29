@@ -10,7 +10,7 @@ use crate::models::{Asset, CharacterView, Job};
 pub const MAX_PREVIEWS: usize = 4;
 
 pub fn asset_summary(a: &Asset, base: &str) -> Value {
-    json!({
+    let mut v = json!({
         "asset_id": a.id,
         "kind": a.kind,
         "path": a.path,
@@ -21,7 +21,27 @@ pub fn asset_summary(a: &Asset, base: &str) -> Value {
         "engine": a.engine,
         "license": a.license,
         "commercial_ok": a.commercial_ok,
-    })
+    });
+    if let Some(cond) = a.meta.get("license_conditions") {
+        v["license_conditions"] = cond.clone();
+    }
+    if a.kind == "video" {
+        let o = v.as_object_mut().expect("object");
+        o.insert("duration_s".into(), json!(a.duration_s));
+        o.insert(
+            "fps".into(),
+            a.meta.get("fps").cloned().unwrap_or(Value::Null),
+        );
+        o.insert(
+            "has_audio".into(),
+            a.meta.get("has_audio").cloned().unwrap_or(Value::Null),
+        );
+        o.insert(
+            "preview".into(),
+            json!("the image is a contact sheet: 4 frames across the clip, left to right then top to bottom"),
+        );
+    }
+    v
 }
 
 pub fn job_summary(j: &Job, base: &str) -> Value {
@@ -53,10 +73,11 @@ pub fn job_summary(j: &Job, base: &str) -> Value {
     v
 }
 
-/// Base64 JPEG previews for up to `MAX_PREVIEWS` image assets.
+/// Base64 JPEG previews for up to `MAX_PREVIEWS` image or video assets (a video's preview
+/// is its contact sheet; its thumb is the poster frame).
 pub fn previews<'a>(assets: impl Iterator<Item = &'a Asset>, use_thumb: bool) -> Vec<ContentBlock> {
     assets
-        .filter(|a| a.kind == "image")
+        .filter(|a| a.kind == "image" || a.kind == "video")
         .filter_map(|a| {
             let path = if use_thumb {
                 a.thumb.as_ref()

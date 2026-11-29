@@ -253,7 +253,7 @@ async fn submit_validation_errors_are_clear() {
     );
     assert!(err(json!({"kind": "image.generate", "engine": "fake", "params": {"prompt": "x"}, "inputs": [{"asset": "a_missing", "role": "reference"}]})).await.contains("not found"));
     assert!(
-        err(json!({"kind": "video.generate", "params": {}}))
+        err(json!({"kind": "hologram.generate", "params": {}}))
             .await
             .contains("unknown job kind")
     );
@@ -730,6 +730,155 @@ async fn characters_end_to_end() {
             .await
             .is_ok()
     );
+
+    e.daemon.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn video_end_to_end() {
+    let e = env().await;
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let server = KinokilnMcp::new(e.paths.clone(), false);
+    tokio::spawn(async move {
+        let running = server.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let client = ().serve(client_io).await.unwrap();
+    let call = |name: &'static str, a: Value| {
+        let client = &client;
+        async move {
+            client
+                .call_tool(CallToolRequestParams::new(name).with_arguments(args(a)))
+                .await
+                .unwrap()
+        }
+    };
+
+    // Text to video with sound: 2 s at 24 fps snaps to 49 frames (8n+1).
+    let r = call(
+        "video_generate",
+        json!({ "prompt": "a paper boat drifting", "engine": "fake-video", "aspect": "16:9",
+                "duration_s": 2.0, "audio": true, "seed": 3, "wait_s": 60 }),
+    )
+    .await;
+    assert_ne!(r.is_error, Some(true), "{:?}", text_of(&r));
+    let body = text_of(&r);
+    let first = &body["jobs"][0];
+    assert_eq!(first["status"], "succeeded", "{body}");
+    let a = &first["assets"][0];
+    assert_eq!(a["kind"], "video");
+    assert_eq!(
+        (a["width"].as_u64(), a["height"].as_u64()),
+        (Some(768), Some(448))
+    );
+    assert!(
+        (a["duration_s"].as_f64().unwrap() - 49.0 / 24.0).abs() < 0.1,
+        "{a}"
+    );
+    assert_eq!(a["has_audio"], true);
+    assert_eq!(
+        images_of(&r),
+        1,
+        "the contact sheet comes back as the preview"
+    );
+    let clip = a["asset_id"].as_str().unwrap().to_string();
+    let j = job(&e.client, first["job_id"].as_str().unwrap()).await;
+    assert_eq!(j["params"]["frames"], 49);
+    assert_eq!(j["params"]["task"], "t2v");
+
+    let d = e
+        .client
+        .get_value(&format!("/api/assets/{clip}"))
+        .await
+        .unwrap();
+    assert!(
+        std::path::Path::new(d["thumb"].as_str().unwrap()).exists(),
+        "poster"
+    );
+    assert!(
+        std::path::Path::new(d["preview"].as_str().unwrap()).exists(),
+        "contact sheet"
+    );
+    assert_eq!(d["meta"]["frames"], 49);
+
+    // Image to video: the start image's portrait shape is kept, lineage points to it.
+    let r = call(
+        "image_generate",
+        json!({ "prompt": "still", "engine": "fake", "aspect": "4:5",
+                "params": { "steps": 1, "step_delay": 0.0 } }),
+    )
+    .await;
+    let still = text_of(&r)["jobs"][0]["assets"][0]["asset_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = call(
+        "video_generate",
+        json!({ "prompt": "slow push in", "image": still, "engine": "fake-video", "duration_s": 1.0 }),
+    )
+    .await;
+    let body = text_of(&r);
+    assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+    let v = &body["jobs"][0]["assets"][0];
+    assert_eq!(
+        (v["width"].as_u64(), v["height"].as_u64()),
+        (Some(608), Some(768))
+    );
+    assert_eq!(v["has_audio"], false);
+    let d = e
+        .client
+        .get_value(&format!("/api/assets/{}", v["asset_id"].as_str().unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(d["parents"][0]["asset_id"], still);
+    assert_eq!(d["parents"][0]["role"], "init");
+
+    // A camera preset becomes part of the prompt; the user's words are kept separately.
+    let r = call(
+        "video_generate",
+        json!({ "prompt": "a lighthouse at dusk", "engine": "fake-video", "camera": "dolly-in",
+                "duration_s": 1.0 }),
+    )
+    .await;
+    let body = text_of(&r);
+    assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+    let j = job(&e.client, body["jobs"][0]["job_id"].as_str().unwrap()).await;
+    assert_eq!(
+        j["params"]["prompt"],
+        "a lighthouse at dusk, the camera slowly dollies in toward the subject in one smooth continuous move"
+    );
+    assert_eq!(j["params"]["prompt_original"], "a lighthouse at dusk");
+    // Style presets written for stills are refused on video rather than silently applied.
+    let r = call(
+        "video_generate",
+        json!({ "prompt": "x", "engine": "fake-video", "params": { "style": "cinematic" } }),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true));
+
+    // Clear errors.
+    let r = call(
+        "video_generate",
+        json!({ "prompt": "x", "engine": "fake-video", "camera": "no-such-move" }),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(format!("{:?}", text_of(&r)).contains("unknown camera preset"));
+    let err = e
+        .client
+        .post_value(
+            "/api/jobs",
+            &json!({ "kind": "video.generate", "engine": "fake-video", "params": { "prompt": "x" },
+                     "characters": ["maya"] }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("make a still of the character"),
+        "{err}"
+    );
+    let r = call("video_generate", json!({ "prompt": "x", "engine": "fake" })).await;
+    assert_eq!(r.is_error, Some(true), "an image engine cannot do t2v");
 
     e.daemon.stop().await.unwrap();
 }

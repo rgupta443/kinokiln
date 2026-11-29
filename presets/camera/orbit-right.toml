@@ -1,0 +1,5 @@
+id = "orbit-right"
+name = "Orbit right"
+description = "Arc around the subject, keeping it centred."
+prompt_suffix = "the camera arcs slowly around the subject to the right, keeping the subject centred in frame"
+applies_to = ["t2v", "i2v"]

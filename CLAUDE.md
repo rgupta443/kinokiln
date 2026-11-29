@@ -1,16 +1,18 @@
 # Kinokiln
 
-A local generative media studio (image now; video and audio next) that runs on this Mac's
-GPU, with Claude Code as the interface through the `kinokiln` MCP server.
+A local generative media studio (images, characters and video now; audio next) that runs
+on this Mac's GPU, with Claude Code as the interface through the `kinokiln` MCP server.
 
 ## Using Kinokiln from Claude Code
 
 - Tools are on the `kinokiln` MCP server: `image_generate`, `image_edit`, `image_transform`,
-  `jobs_wait`, `jobs_list`, `jobs_cancel`, `assets_*`, `characters_list`,
+  `video_generate`, `jobs_wait`, `jobs_list`, `jobs_cancel`, `assets_*`, `characters_list`,
   `character_save`, `engines_list`, `presets_list`, `status`.
 - Characters (saved people, mascots or products) keep a subject consistent: pass
   `characters: ["<id>"]` to `image_generate` / `image_edit`. See the `kinokiln-characters`
   skill.
+- Video clips take minutes: `video_generate` usually returns a job id to follow with
+  `jobs_wait`; the preview is a 4-frame contact sheet. See the `kinokiln-video` skill.
 - Generation is queued and runs one job at a time. Calls wait up to `wait_s` (default 60 s);
   if a job is still running, call `jobs_wait` with the returned ids instead of resubmitting.
 - Pass images as asset ids (`a_...`) or absolute paths; paths are imported automatically.
@@ -26,9 +28,10 @@ GPU, with Claude Code as the interface through the `kinokiln` MCP server.
   - `daemon/api.rs` + `daemon/gallery/` - HTTP API and the gallery page (embedded).
   - `mcp/server.rs` - MCP tool definitions; `mcp/render.rs` - result formatting.
   - `library.rs`, `media.rs`, `store.rs` - assets on disk, native image ops, SQLite.
+  - `video.rs` - ffprobe/ffmpeg: probing, frame grabs, contact sheets.
 - `engines/` - Python (uv, 3.12) model workers. `manifest/*.toml` declares each engine;
   `src/kinokiln_worker/engines/*.py` implements it.
-- `presets/<kind>/*.toml` - style presets (camera moves and workflows later).
+- `presets/<kind>/*.toml` - `style` presets (images) and `camera` moves (video).
 - Runtime data lives in `~/Kinokiln` (`KINOKILN_HOME`), never in the repo.
 
 ## Adding an engine

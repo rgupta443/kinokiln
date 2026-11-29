@@ -20,6 +20,7 @@ pub mod paths;
 pub mod presets;
 pub mod store;
 pub mod util;
+pub mod video;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Version plus a per-build id; used to detect a daemon left running from an older build.

@@ -19,8 +19,9 @@ Claude Code ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln s
 
 ## Status
 
-Image generation, editing, upscaling, background removal (milestones 0 and 1) and
-consistent characters (milestone 1.5) work end to end. Video and audio are next.
+Image generation, editing, upscaling, background removal (milestones 0 and 1),
+consistent characters (milestone 1.5) and video clips with sound (milestone 2) work end to
+end. Audio (voice, music) and editing clips together are next.
 
 **Characters.** Save a person, mascot or product once (name, appearance, reference images)
 and pass `characters: ["maya"]` when generating or editing. Kinokiln adds the references and a
@@ -33,6 +34,7 @@ gallery can show every image of that character. Up to two or three characters pe
 | `flux2-klein-4b` (8-bit) | edit, reference images, text to image | Apache-2.0 | 16.0 GB | ~45 s per 1024x1024 edit (4 steps), ~60 s with a reference, 10.1 GB peak |
 | `seedvr2-3b` (8-bit) | upscale (output capped at ~4.2 MP) | Apache-2.0 | 7.3 GB | ~50 s for 1024 to 2048, 14.7-16.2 GB peak |
 | `birefnet` | background removal (CPU) | MIT | 1.0 GB | ~4 s per image, up to 15 GB RSS; unloads after 30 s idle |
+| `ltx-2-3` (4-bit, distilled) | text/image to video with sound | LTX-2 Community (free under US$10M revenue) | 28.6 GB | 5 s clip: ~135 s at 768x448, ~204 s at 640x768; 17-19 GB peak |
 
 Models load from their saved 8-bit copies in about 2 s. bf16 is slower here (9.8 s per
 Z-Image step, 33.6 GB peak) and 4-bit is slower still, so 8-bit is the default.

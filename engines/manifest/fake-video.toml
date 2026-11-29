@@ -1,0 +1,30 @@
+# Model-free video test engine (moving test pattern, optional test tone). Used by tests;
+# hidden from engines_list.
+id = "fake-video"
+name = "Fake video test pattern"
+family = "fake"
+modality = "video"
+tasks = ["t2v", "i2v"]
+features = ["audio"]
+license = "MIT"
+commercial_ok = true
+peak_memory_gb = 0.3
+priority = -100
+hidden = true
+impl = "kinokiln_worker.engines.fake_video:FakeVideoEngine"
+weights = []
+
+[defaults]
+steps = 4
+step_delay = 0.0
+fps = 24
+duration_s = 2.0
+
+[limits]
+multiple_of = 32
+max_width = 1280
+max_height = 1280
+max_frames = 257
+# Frame counts the model accepts: 8n + 1.
+frame_multiple = 8
+frame_offset = 1

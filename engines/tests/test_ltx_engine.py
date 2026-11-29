@@ -1,0 +1,110 @@
+"""LtxVideoEngine against a stub pipeline: argument mapping, progress through both
+denoising stages via the stepwise hook, and cancel unwinding the loop. No weights needed."""
+
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from kinokiln_worker.base import Cancelled, Input, RunContext
+from kinokiln_worker.engines.ltx_video import LtxVideoEngine
+
+MANIFEST = {
+    "id": "ltx-2-3",
+    "ltx": {"repo": "dgrauet/ltx-2.3-mlx-q4", "files": ["*.json"], "gemma_repo": "mlx-community/gemma-3-12b-it-4bit"},
+    "weights": [],
+}
+
+
+class StubChannel:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, msg_type, **fields):
+        self.sent.append((msg_type, fields))
+
+    def log(self, message, level="info"):
+        self.sent.append(("log", {"message": message}))
+
+
+class StubPipeline:
+    """Calls the stepwise hook like DistilledPipeline: 8 stage-1 steps, then 3 stage-2."""
+
+    def __init__(self, cancel_at=None, cancel_event=None):
+        self.stepwise = None
+        self.generate_audio = True
+        self.calls = []
+        self.cancel_at = cancel_at
+        self.cancel_event = cancel_event
+
+    def generate_and_save(self, prompt, output_path, height, width, num_frames, **kw):
+        self.calls.append(dict(prompt=prompt, height=height, width=width, num_frames=num_frames,
+                               audio=self.generate_audio, **kw))
+        n = 0
+        for stage, steps in ((1, 8), (2, 3)):
+            on_step = self.stepwise.bind(latent_frames=16, latent_height=7, latent_width=12,
+                                         decoder_block=None, patchifier=None, stage=stage)
+            for i in range(steps):
+                n += 1
+                if self.cancel_at == n:
+                    self.cancel_event.set()
+                time.sleep(0.11)  # let the progress throttle through
+                on_step(i, steps, None, 0.5)
+        Path(output_path).write_bytes(b"mp4")
+        return output_path
+
+
+def make(tmp_path, pipe=None):
+    eng = LtxVideoEngine(MANIFEST)
+    eng.pipe = pipe or StubPipeline()
+    ch = StubChannel()
+    cancel = threading.Event()
+    ctx = RunContext("j1", tmp_path, ch, cancel)
+    return eng, ctx, ch, cancel
+
+
+PARAMS = {"prompt": "a boat", "width": 768, "height": 448, "frames": 121, "fps": 24.0, "seed": 7}
+
+
+def test_t2v_maps_params_and_reports_both_stages(tmp_path):
+    eng, ctx, ch, _ = make(tmp_path)
+    outs = eng.run("t2v", dict(PARAMS, audio=False), [], ctx)
+    call = eng.pipe.calls[0]
+    assert (call["height"], call["width"], call["num_frames"]) == (448, 768, 121)
+    assert call["frame_rate"] == 24.0 and call["seed"] == 7 and "image" not in call
+    assert call["audio"] is False
+    assert outs[0].path.name == "ltx-t2v-7.mp4" and outs[0].meta["frames"] == 121
+    stages = [f["stage"] for t, f in ch.sent if t == "progress"]
+    assert any(s.startswith("denoise (half res)") for s in stages)
+    assert any(s.startswith("refine (full res) 3/3") for s in stages)
+    fractions = [f["step"] for t, f in ch.sent if t == "progress"]
+    assert fractions == sorted(fractions), "progress only moves forward"
+    assert eng.pipe.stepwise is None, "hook removed after the run"
+
+
+def test_i2v_passes_the_start_image(tmp_path):
+    eng, ctx, _, _ = make(tmp_path)
+    img = tmp_path / "start.png"
+    img.write_bytes(b"x")
+    eng.run("i2v", PARAMS, [Input(img, "init")], ctx)
+    assert eng.pipe.calls[0]["image"] == str(img)
+    with pytest.raises(ValueError):
+        eng.run("i2v", PARAMS, [], ctx)
+
+
+def test_cancel_unwinds_mid_denoise(tmp_path):
+    eng, ctx, _, cancel = make(tmp_path)
+    eng.pipe = StubPipeline(cancel_at=4, cancel_event=cancel)
+    with pytest.raises(Cancelled):
+        eng.run("t2v", PARAMS, [], ctx)
+    assert not (tmp_path / "ltx-t2v-7.mp4").exists()
+    assert eng.pipe.stepwise is None
+
+
+def test_not_installed_is_a_clear_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("KINOKILN_HOME", str(tmp_path))
+    eng = LtxVideoEngine(MANIFEST)
+    ctx = RunContext("j1", tmp_path, StubChannel(), threading.Event())
+    with pytest.raises(RuntimeError, match="not installed"):
+        eng.run("t2v", PARAMS, [], ctx)

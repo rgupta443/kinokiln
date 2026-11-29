@@ -690,7 +690,7 @@ impl Runner {
                         .map(|c| format!("character:{c}"))
                         .collect(),
                     character_id: characters.first().cloned(),
-                    meta: out.meta,
+                    meta: with_license_conditions(out.meta, spec),
                     params: Some(job.params.clone()),
                     ..Default::default()
                 },
@@ -699,4 +699,18 @@ impl Runner {
         }
         Ok(())
     }
+}
+
+/// Copy an engine's licence conditions onto the asset, so they travel with the file.
+fn with_license_conditions(meta: Value, spec: &EngineSpec) -> Value {
+    let Some(cond) = &spec.license_conditions else {
+        return meta;
+    };
+    let mut meta = if meta.is_object() {
+        meta
+    } else {
+        serde_json::json!({})
+    };
+    meta["license_conditions"] = Value::String(cond.clone());
+    meta
 }

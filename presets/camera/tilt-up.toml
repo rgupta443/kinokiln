@@ -1,0 +1,5 @@
+id = "tilt-up"
+name = "Tilt up"
+description = "Camera tilts upward, e.g. feet to face or street to skyline."
+prompt_suffix = "the camera tilts slowly upward from a fixed position"
+applies_to = ["t2v", "i2v"]

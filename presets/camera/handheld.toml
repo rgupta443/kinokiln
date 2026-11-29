@@ -1,0 +1,5 @@
+id = "handheld"
+name = "Handheld"
+description = "Documentary or UGC feel with natural shake."
+prompt_suffix = "handheld camera with subtle natural shake and small reframing, documentary feel"
+applies_to = ["t2v", "i2v"]

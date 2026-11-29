@@ -1,0 +1,5 @@
+id = "tracking"
+name = "Tracking"
+description = "Camera travels alongside a moving subject."
+prompt_suffix = "the camera tracks alongside the subject as it moves, keeping pace at a constant distance"
+applies_to = ["t2v", "i2v"]

@@ -1,0 +1,5 @@
+id = "pan-right"
+name = "Pan right"
+description = "Camera rotates right on a fixed point."
+prompt_suffix = "the camera pans smoothly to the right from a fixed position"
+applies_to = ["t2v", "i2v"]

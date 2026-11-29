@@ -18,7 +18,8 @@ use crate::models::{AssetDetail, Job, NewInput, NewJob};
 use crate::paths::Paths;
 
 const INSTRUCTIONS: &str = "\
-Kinokiln is a local generative media studio running on this Mac's GPU (Apple Silicon, MLX). \
+Kinokiln is a local generative media studio running on this Mac's GPU (Apple Silicon, MLX): \
+images, consistent characters and video clips. \
 Generation runs as queued jobs in a local daemon, one at a time. \
 Generate tools wait up to `wait_s` seconds (default 60) and return the finished assets with \
 small previews; if a job is still running they return its job id, and jobs_wait continues \
@@ -91,6 +92,37 @@ pub struct ImageEditArgs {
     pub steps: Option<u32>,
     pub params: Option<Map<String, Value>>,
     /// Seconds to wait for the result (default 60, max 600).
+    pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct VideoGenerateArgs {
+    /// What happens in the shot, in order: subject and action, setting, how the camera
+    /// moves, lighting and mood. With a start image, describe the motion rather than
+    /// re-describing the image.
+    pub prompt: String,
+    /// Start frame to animate (asset id or absolute path). Omit for text-to-video.
+    pub image: Option<String>,
+    pub engine: Option<String>,
+    /// Aspect ratio such as 16:9, 9:16, 1:1, 4:5. Default: the start image's shape, else 16:9.
+    pub aspect: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// Clip length in seconds (default from the engine, usually 5). Snapped to the frame
+    /// counts the engine accepts.
+    pub duration_s: Option<f64>,
+    /// Frames per second (default from the engine, usually 24).
+    pub fps: Option<f64>,
+    /// Camera move preset id from presets_list kind "camera" (e.g. dolly-in, orbit-left).
+    pub camera: Option<String>,
+    /// Generate a synchronized soundtrack (engines with the audio feature).
+    pub audio: Option<bool>,
+    pub seed: Option<i64>,
+    pub steps: Option<u32>,
+    pub negative_prompt: Option<String>,
+    pub params: Option<Map<String, Value>>,
+    /// Seconds to wait (default 60, max 600). Clips take minutes: expect job ids back and
+    /// follow with jobs_wait.
     pub wait_s: Option<u64>,
 }
 
@@ -252,7 +284,7 @@ pub struct CharacterSaveArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PresetsListArgs {
-    /// Preset kind (default "style").
+    /// Preset kind: "style" (default) or "camera".
     pub kind: Option<String>,
     /// Return one preset in full.
     pub id: Option<String>,
@@ -578,6 +610,50 @@ impl KinokilnMcp {
     }
 
     #[tool(
+        description = "Generate a video clip from a text prompt, or animate a start image. \
+        Runs on the local GPU and takes minutes; returns the clip with a contact-sheet preview \
+        (4 frames across the clip) or job ids to follow with jobs_wait."
+    )]
+    async fn video_generate(
+        &self,
+        Parameters(a): Parameters<VideoGenerateArgs>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> ToolResult {
+        let mut params = a.params.unwrap_or_default();
+        params.insert("prompt".into(), json!(a.prompt));
+        put(&mut params, "aspect", a.aspect);
+        put(&mut params, "width", a.width);
+        put(&mut params, "height", a.height);
+        put(&mut params, "duration_s", a.duration_s);
+        put(&mut params, "fps", a.fps);
+        put(&mut params, "camera", a.camera);
+        put(&mut params, "audio", a.audio);
+        put(&mut params, "seed", a.seed);
+        put(&mut params, "steps", a.steps);
+        put(&mut params, "negative_prompt", a.negative_prompt);
+        let inputs = a
+            .image
+            .map(|i| {
+                vec![NewInput {
+                    asset: i,
+                    role: "init".into(),
+                }]
+            })
+            .unwrap_or_default();
+        let job = NewJob {
+            kind: "video.generate".into(),
+            engine: a.engine,
+            params,
+            inputs,
+            ..Default::default()
+        };
+        let id = try_tool!(self.submit(&job).await);
+        self.wait_jobs(&[id], wait_of(a.wait_s), &meta, &peer, true)
+            .await
+    }
+
+    #[tool(
         description = "Crop, resize, AI-upscale or remove the background of an image. \
         Crop and resize are instant; upscale and remove_background run on a model."
     )]
@@ -854,8 +930,8 @@ impl KinokilnMcp {
     }
 
     #[tool(
-        description = "List presets (kind \"style\" today): reusable prompt suffixes and \
-        parameters to pass as `style` to image_generate."
+        description = "List presets: kind \"style\" (looks, pass as `style` to image_generate) \
+        or \"camera\" (camera moves, pass as `camera` to video_generate)."
     )]
     async fn presets_list(&self, Parameters(a): Parameters<PresetsListArgs>) -> ToolResult {
         let mut path = format!(

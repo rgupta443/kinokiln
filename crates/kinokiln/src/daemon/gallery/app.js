@@ -34,6 +34,13 @@ const ago = (ts) => {
   return new Date(ts * 1000).toLocaleDateString();
 };
 
+const fmtDur = (s) => {
+  if (!s && s !== 0) return "";
+  const m = Math.floor(s / 60);
+  const r = s - m * 60;
+  return m ? `${m}:${String(Math.round(r)).padStart(2, "0")}` : `${r.toFixed(1)}s`;
+};
+
 const jobPrompt = (j) => j.params?.prompt_original || j.params?.prompt || j.params?.instruction_original || j.params?.instruction || j.kind;
 
 // ---- status ------------------------------------------------------------------------
@@ -167,12 +174,13 @@ function renderGrid() {
 }
 
 function assetCard(a) {
-  const media = a.kind === "image"
+  const media = a.thumb
     ? el("img", { src: `/thumbs/${a.id}`, alt: a.prompt || a.title || a.id, loading: "lazy", width: a.width, height: a.height })
     : el("div", { class: "muted", style: "padding:40px 12px;text-align:center" }, a.kind);
   return el("div", { class: "card", tabindex: "0", onclick: () => openAsset(a.id), onkeydown: (e) => e.key === "Enter" && openAsset(a.id) },
     media,
     a.commercial_ok ? null : el("span", { class: "badge", title: "Licence does not allow commercial use" }, "NON-COMMERCIAL"),
+    a.kind === "video" ? el("span", { class: "dur" }, `▶ ${fmtDur(a.duration_s)}`) : null,
     el("div", { class: "cap" }, a.title || a.prompt || a.id),
   );
 }
@@ -204,6 +212,7 @@ async function openAsset(id) {
   const facts = [
     ["Engine", d.engine || d.origin],
     ["Size", d.width ? `${d.width} × ${d.height}` : null],
+    ["Duration", d.duration_s ? `${fmtDur(d.duration_s)}${d.meta?.fps ? ` at ${d.meta.fps} fps` : ""}${d.meta?.has_audio ? ", with audio" : ""}` : null],
     ["Seed", d.seed],
     ["Licence", `${d.license || "unknown"}${d.commercial_ok ? "" : " (non-commercial)"}`],
     ["Created", new Date(d.created_at * 1000).toLocaleString()],

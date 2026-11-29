@@ -41,6 +41,13 @@ enum Plan {
 pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
     let plan = match req.kind.as_str() {
         "image.generate" => Plan::Engine { task: "t2i".into() },
+        "video.generate" => Plan::Engine {
+            task: if req.inputs.iter().any(|i| i.role == "init") {
+                "i2v".into()
+            } else {
+                "t2v".into()
+            },
+        },
         "image.edit" => Plan::Engine {
             task: "edit".into(),
         },
@@ -106,6 +113,12 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
 
     match plan {
         Plan::Engine { task } => {
+            if !req.characters.is_empty() && matches!(task.as_str(), "t2v" | "i2v") {
+                return Err(ApiError::bad(
+                    "video does not take characters directly: make a still of the character with \
+                     image_generate (characters: [...]) and pass it as the video's start image",
+                ));
+            }
             let chars = characters::load(shared, &req.characters)?;
             let wants_refs = job.inputs.iter().any(|i| i.role == "reference");
             let feature = if wants_refs {
@@ -135,7 +148,14 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
                     )));
                 }
             }
-            job.params = resolve_params(shared, spec, &task, &params)?;
+            let init_dims = match job.inputs.iter().find(|i| i.role == "init") {
+                Some(i) => shared
+                    .store
+                    .get_asset(&i.asset_id)?
+                    .and_then(|a| Some((a.width?, a.height?))),
+                None => None,
+            };
+            job.params = resolve_params(shared, spec, &task, &params, init_dims)?;
             job.engine = Some(spec.id.clone());
             shared.store.insert_job(&job)?;
             shared.wake();
@@ -236,26 +256,50 @@ fn pick_engine<'a>(
     Ok(spec)
 }
 
-/// Merge engine defaults < style preset < request, then derive size and seed.
+/// Merge engine defaults < style and camera presets < request, then derive size, frames
+/// and seed. `init_dims` is the start/edited image's size, when there is one.
 fn resolve_params(
     shared: &Shared,
     spec: &EngineSpec,
     task: &str,
     req: &Map<String, Value>,
+    init_dims: Option<(u32, u32)>,
 ) -> Result<Value, ApiError> {
     let mut p: Map<String, Value> = spec.defaults.clone();
 
-    if let Some(style_id) = req.get("style").and_then(Value::as_str) {
-        let style = shared.presets.get("style", style_id).ok_or_else(|| {
-            ApiError::bad(format!("unknown style {style_id:?}; see presets_list"))
+    let presets = shared.presets.current();
+    let mut suffixes: Vec<String> = Vec::new();
+    for kind in ["style", "camera"] {
+        let Some(id) = req.get(kind).and_then(Value::as_str) else {
+            continue;
+        };
+        let preset = presets.get(kind, id).ok_or_else(|| {
+            ApiError::bad(format!(
+                "unknown {kind} preset {id:?}; see presets_list kind {kind:?}"
+            ))
         })?;
-        for (k, v) in &style.params {
+        if !preset.applies_to.is_empty() && !preset.applies_to.iter().any(|t| t == task) {
+            return Err(ApiError::bad(format!(
+                "{kind} preset {id:?} applies to {:?}, not {task}",
+                preset.applies_to
+            )));
+        }
+        for (k, v) in &preset.params {
             p.insert(k.clone(), v.clone());
         }
-        if let Some(neg) = &style.negative_prompt {
+        if let Some(neg) = &preset.negative_prompt {
             p.insert("negative_prompt".into(), json!(neg));
         }
-        p.insert("style_suffix".into(), json!(style.prompt_suffix));
+        if let Some(suffix) = preset
+            .prompt_suffix
+            .as_deref()
+            .filter(|x| !x.trim().is_empty())
+        {
+            suffixes.push(suffix.to_string());
+        }
+    }
+    if !suffixes.is_empty() {
+        p.insert("style_suffix".into(), json!(suffixes.join(", ")));
     }
     for (k, v) in req {
         if !v.is_null() {
@@ -282,9 +326,9 @@ fn resolve_params(
         if !p.contains_key(&original) {
             p.insert(original, json!(text));
         }
-        p.insert(prompt_key.into(), json!(format!("{text}, {suffix}")));
+        p.insert(prompt_key.into(), json!(append_phrase(&text, &suffix)));
     }
-    if matches!(task, "t2i" | "edit")
+    if matches!(task, "t2i" | "edit" | "t2v" | "i2v")
         && p.get(prompt_key)
             .and_then(Value::as_str)
             .is_none_or(|s| s.trim().is_empty())
@@ -296,6 +340,18 @@ fn resolve_params(
         let (w, h) = size_for(&p, spec)?;
         p.insert("width".into(), json!(w));
         p.insert("height".into(), json!(h));
+    }
+    if matches!(task, "t2v" | "i2v") {
+        let (w, h) = video_size_for(&p, spec, init_dims)?;
+        p.insert("width".into(), json!(w));
+        p.insert("height".into(), json!(h));
+        let (frames, fps) = frames_for(&p, spec)?;
+        p.insert("frames".into(), json!(frames));
+        p.insert("fps".into(), json!(fps));
+        p.insert(
+            "duration_s".into(),
+            json!(((frames as f64 / fps) * 100.0).round() / 100.0),
+        );
     }
     p.remove("aspect");
 
@@ -334,6 +390,117 @@ fn size_for(p: &Map<String, Value>, spec: &EngineSpec) -> Result<(u32, u32), Api
         )));
     }
     Ok((w, h))
+}
+
+/// Append a preset phrase: after a full sentence it becomes its own sentence ("... room.
+/// The camera is locked off ..."), otherwise it continues the list ("a fox, cinematic").
+fn append_phrase(text: &str, phrase: &str) -> String {
+    let text = text.trim_end();
+    if text.ends_with(['.', '!', '?']) {
+        let mut chars = phrase.chars();
+        let cap: String = chars
+            .next()
+            .map(|c| c.to_uppercase().chain(chars).collect())
+            .unwrap_or_default();
+        let end = if cap.ends_with(['.', '!', '?']) {
+            ""
+        } else {
+            "."
+        };
+        format!("{text} {cap}{end}")
+    } else {
+        format!("{text}, {phrase}")
+    }
+}
+
+/// Parse "16:9" into (16, 9).
+fn parse_aspect(a: &str) -> Option<(f64, f64)> {
+    let (x, y) = a.split_once(':')?;
+    let (x, y): (f64, f64) = (x.trim().parse().ok()?, y.trim().parse().ok()?);
+    (x > 0.0 && y > 0.0 && x / y <= 4.0 && y / x <= 4.0).then_some((x, y))
+}
+
+/// Video frame size: explicit width/height, else the aspect (or the start image's shape,
+/// else 16:9) at the engine's `long_side` (default 768), rounded to its multiple.
+fn video_size_for(
+    p: &Map<String, Value>,
+    spec: &EngineSpec,
+    init_dims: Option<(u32, u32)>,
+) -> Result<(u32, u32), ApiError> {
+    let get = |k: &str| p.get(k).and_then(Value::as_u64).map(|v| v as u32);
+    let multiple = spec.limit_u32("multiple_of").unwrap_or(32).max(2);
+    let long = get("long_side").unwrap_or(768) as f64;
+    let (w, h) = match (
+        p.get("aspect").and_then(Value::as_str),
+        get("width"),
+        get("height"),
+    ) {
+        (Some(a), _, _) => {
+            let (x, y) = parse_aspect(a).ok_or_else(|| {
+                ApiError::bad(format!("bad aspect {a:?}; use e.g. 16:9, 9:16, 1:1, 4:5"))
+            })?;
+            if x >= y {
+                (long, long * y / x)
+            } else {
+                (long * x / y, long)
+            }
+        }
+        (None, Some(w), Some(h)) => (w as f64, h as f64),
+        _ => {
+            let (x, y) = init_dims
+                .map(|(w, h)| (w as f64, h as f64))
+                .unwrap_or((16.0, 9.0));
+            if x >= y {
+                (long, long * y / x)
+            } else {
+                (long * x / y, long)
+            }
+        }
+    };
+    let round = |v: f64| ((v / multiple as f64).round() as u32).max(1) * multiple;
+    let (w, h) = (round(w), round(h));
+    let max_w = spec.limit_u32("max_width").unwrap_or(1280);
+    let max_h = spec.limit_u32("max_height").unwrap_or(1280);
+    if w > max_w || h > max_h {
+        return Err(ApiError::bad(format!(
+            "{w}x{h} exceeds {}'s video limit of {max_w}x{max_h}",
+            spec.id
+        )));
+    }
+    Ok((w, h))
+}
+
+/// Frame count from `frames` or `duration_s` x fps, snapped to what the engine accepts
+/// (`frame_multiple` * n + `frame_offset`, e.g. 8n+1) and capped at `max_frames`.
+fn frames_for(p: &Map<String, Value>, spec: &EngineSpec) -> Result<(u32, f64), ApiError> {
+    let fps = p.get("fps").and_then(Value::as_f64).unwrap_or(24.0);
+    if !(1.0..=60.0).contains(&fps) {
+        return Err(ApiError::bad("fps must be between 1 and 60"));
+    }
+    let wanted = match p.get("frames").and_then(Value::as_u64) {
+        Some(f) => f as f64,
+        None => {
+            let d = p.get("duration_s").and_then(Value::as_f64).unwrap_or(5.0);
+            if d <= 0.0 {
+                return Err(ApiError::bad("duration_s must be positive"));
+            }
+            d * fps
+        }
+    };
+    let m = spec.limit_u32("frame_multiple").unwrap_or(1).max(1) as f64;
+    let off = spec.limit_u32("frame_offset").unwrap_or(0) as f64;
+    let max = spec.limit_u32("max_frames").unwrap_or(257);
+    let mut n = (((wanted - off) / m).round().max(1.0) * m + off) as u32;
+    if n > max {
+        n = (((max as f64 - off) / m).floor() * m + off) as u32;
+    }
+    if n as f64 > wanted * 1.5 + m || (n as f64) < 2.0 {
+        return Err(ApiError::bad(format!(
+            "{} cannot make a clip that short",
+            spec.id
+        )));
+    }
+    Ok((n, fps))
 }
 
 fn random_seed() -> u64 {
@@ -431,5 +598,96 @@ mod tests {
         let mut p = Map::new();
         p.insert("aspect".into(), json!("7:3"));
         assert!(size_for(&p, &s).is_err());
+    }
+
+    fn video_spec() -> EngineSpec {
+        let mut s = spec("v", &["t2v", "i2v"], true, 0);
+        for (k, v) in [
+            ("multiple_of", 32),
+            ("max_width", 1280),
+            ("max_height", 1280),
+            ("max_frames", 257),
+            ("frame_multiple", 8),
+            ("frame_offset", 1),
+        ] {
+            s.limits.insert(k.into(), json!(v));
+        }
+        s
+    }
+
+    fn params(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn video_size_from_aspect_start_image_or_default() {
+        let s = video_spec();
+        assert_eq!(
+            video_size_for(&params(json!({"aspect": "16:9"})), &s, None).unwrap(),
+            (768, 448)
+        );
+        assert_eq!(
+            video_size_for(&params(json!({"aspect": "9:16"})), &s, None).unwrap(),
+            (448, 768)
+        );
+        assert_eq!(
+            video_size_for(
+                &params(json!({"aspect": "1:1", "long_side": 512})),
+                &s,
+                None
+            )
+            .unwrap(),
+            (512, 512)
+        );
+        // No aspect: follow the start image (4:5 portrait).
+        assert_eq!(
+            video_size_for(&params(json!({})), &s, Some((896, 1120))).unwrap(),
+            (608, 768)
+        );
+        assert_eq!(
+            video_size_for(&params(json!({})), &s, None).unwrap(),
+            (768, 448)
+        );
+        assert_eq!(
+            video_size_for(&params(json!({"width": 1000, "height": 500})), &s, None).unwrap(),
+            (992, 512)
+        );
+        assert!(video_size_for(&params(json!({"aspect": "16:0"})), &s, None).is_err());
+        assert!(video_size_for(&params(json!({"width": 2000, "height": 500})), &s, None).is_err());
+    }
+
+    #[test]
+    fn frames_snap_to_the_engine_rule() {
+        let s = video_spec();
+        // 5 s at 24 fps = 120 -> nearest 8n+1 = 121.
+        assert_eq!(
+            frames_for(&params(json!({"duration_s": 5.0, "fps": 24})), &s).unwrap(),
+            (121, 24.0)
+        );
+        assert_eq!(
+            frames_for(&params(json!({"frames": 50})), &s).unwrap().0,
+            49
+        );
+        // Capped at max_frames.
+        assert_eq!(
+            frames_for(&params(json!({"duration_s": 60.0})), &s)
+                .unwrap()
+                .0,
+            257
+        );
+        assert!(frames_for(&params(json!({"duration_s": 0.0})), &s).is_err());
+        assert!(frames_for(&params(json!({"fps": 120})), &s).is_err());
+    }
+
+    #[test]
+    fn preset_phrases_join_sentences_or_lists() {
+        assert_eq!(
+            append_phrase("a fox in snow", "cinematic"),
+            "a fox in snow, cinematic"
+        );
+        assert_eq!(
+            append_phrase("A quiet room. ", "the camera is locked off"),
+            "A quiet room. The camera is locked off."
+        );
     }
 }

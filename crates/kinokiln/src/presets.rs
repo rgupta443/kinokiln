@@ -1,5 +1,5 @@
 //! Presets are data files: `presets/<kind>/<id>.toml` in the repo, overridable by the same
-//! path under `~/Kinokiln/presets`. Kinds today: `style`. Later: `camera`, `workflow`.
+//! path under `~/Kinokiln/presets`. Kinds: `style` (look), `camera` (video camera moves).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -92,6 +92,64 @@ impl Presets {
     }
 }
 
+/// Presets as the daemon sees them: reloaded when a file under the preset folders is
+/// added, removed or changed, so new presets work without restarting the daemon.
+pub struct PresetStore {
+    paths: Paths,
+    state: std::sync::RwLock<(std::sync::Arc<Presets>, u64)>,
+}
+
+impl PresetStore {
+    pub fn load(paths: &Paths) -> anyhow::Result<Self> {
+        let presets = Presets::load(paths)?;
+        Ok(Self {
+            paths: paths.clone(),
+            state: std::sync::RwLock::new((std::sync::Arc::new(presets), fingerprint(paths))),
+        })
+    }
+
+    pub fn current(&self) -> std::sync::Arc<Presets> {
+        let fp = fingerprint(&self.paths);
+        {
+            let state = self.state.read().unwrap();
+            if state.1 == fp {
+                return state.0.clone();
+            }
+        }
+        let mut state = self.state.write().unwrap();
+        match Presets::load(&self.paths) {
+            Ok(p) => *state = (std::sync::Arc::new(p), fp),
+            // Keep serving the last good set; the broken file is named in the log.
+            Err(e) => tracing::warn!("reloading presets: {e:#}"),
+        }
+        state.0.clone()
+    }
+}
+
+/// Hash of every preset file's path, size and modification time.
+fn fingerprint(paths: &Paths) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for root in [paths.repo_presets(), paths.user_presets()] {
+        let Ok(kinds) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        let mut files: Vec<_> = kinds
+            .filter_map(Result::ok)
+            .filter_map(|k| std::fs::read_dir(k.path()).ok())
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|f| {
+                let m = f.metadata().ok()?;
+                Some((f.path(), m.len(), m.modified().ok()))
+            })
+            .collect();
+        files.sort();
+        files.hash(&mut h);
+    }
+    h.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,5 +170,31 @@ mod tests {
         let c = presets.get("style", "cinematic").unwrap();
         assert_eq!(c.name, "Mine");
         assert_eq!(c.source, "user");
+    }
+
+    #[test]
+    fn store_picks_up_new_and_broken_files() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::new(home.path(), crate::paths::repo_root());
+        let store = PresetStore::load(&paths).unwrap();
+        assert!(
+            store.current().get("camera", "dolly-in").is_some(),
+            "shipped camera moves"
+        );
+        assert!(store.current().get("camera", "my-move").is_none());
+        let dir = paths.user_presets().join("camera");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("my-move.toml"),
+            "id = \"my-move\"\nname = \"Mine\"\n",
+        )
+        .unwrap();
+        assert!(
+            store.current().get("camera", "my-move").is_some(),
+            "added without a restart"
+        );
+        // A broken file keeps the last good set instead of losing every preset.
+        std::fs::write(dir.join("bad.toml"), "id = ").unwrap();
+        assert!(store.current().get("camera", "my-move").is_some());
     }
 }

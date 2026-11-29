@@ -1,0 +1,59 @@
+id = "ltx-2-3"
+name = "LTX-2.3 distilled (4-bit)"
+family = "ltx"
+modality = "video"
+tasks = ["t2v", "i2v"]
+features = ["audio"]
+license = "LTX-2 Community License"
+license_url = "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2"
+# Chosen as the default video model with its conditional licence (see license_conditions).
+commercial_ok = true
+license_conditions = "Commercial use is free only for organisations under US$10M annual revenue (larger ones need a Lightricks licence). Disclose that the content is AI-generated where it is published; no deepfakes of real people without consent."
+# Measured on the M4 Max (5 s, 24 fps, with audio): 17.0 GB at 768x448 (135 s, including the
+# first load of the weights), 19.3 GB at 640x768 image-to-video (204 s). Budgeted with headroom;
+# the scheduler unloads other models to fit it.
+peak_memory_gb = 22.0
+priority = 20
+impl = "kinokiln_worker.engines.ltx_video:LtxVideoEngine"
+notes = "Text-to-video and image-to-video with a synchronized soundtrack. Two-stage distilled pipeline (8 + 3 steps). Describe camera movement in the prompt or use a camera preset."
+
+[[weights]]
+repo = "dgrauet/ltx-2.3-mlx-q4"
+size_gb = 20.5
+
+[[weights]]
+repo = "mlx-community/gemma-3-12b-it-4bit"
+size_gb = 8.1
+
+[ltx]
+repo = "dgrauet/ltx-2.3-mlx-q4"
+# Only what the distilled pipeline loads (the pack also holds dev weights, LoRAs and
+# other upscalers: ~39 GB we do not need).
+files = [
+  "*.json",
+  "LICENSE",
+  "transformer-distilled-1.1.safetensors",
+  "connector.safetensors",
+  "vae_encoder.safetensors",
+  "vae_decoder.safetensors",
+  "audio_vae.safetensors",
+  "vocoder.safetensors",
+  "spatial_upscaler_x2_v1_1.safetensors",
+]
+gemma_repo = "mlx-community/gemma-3-12b-it-4bit"
+low_ram_streaming = false
+
+[defaults]
+fps = 24
+duration_s = 5.0
+long_side = 768
+audio = true
+
+[limits]
+# The two-stage pipeline works at half resolution first: sizes must be multiples of 64.
+multiple_of = 64
+max_width = 1280
+max_height = 1280
+max_frames = 193
+frame_multiple = 8
+frame_offset = 1

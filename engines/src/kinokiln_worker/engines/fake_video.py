@@ -1,0 +1,69 @@
+"""A model-free video engine for tests: animates a test pattern (or a slow push-in on the
+start image) with stepped progress, optionally with a test tone, encoded like a real
+engine's output. Exercises video jobs end to end without any weights."""
+
+from __future__ import annotations
+
+import math
+import time
+from typing import Any
+
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from kinokiln_worker.base import Engine, Input, Output, RunContext
+from kinokiln_worker.engines.fake import FakeEngine
+from kinokiln_worker.video import VideoWriter, write_wav
+
+
+class FakeVideoEngine(Engine):
+    def run(self, task: str, params: dict[str, Any], inputs: list[Input], ctx: RunContext) -> list[Output]:
+        if task not in ("t2v", "i2v"):
+            raise ValueError(f"fake-video cannot do {task!r}")
+        if params.get("fail"):
+            raise RuntimeError("fake failure requested")
+        width, height = int(params["width"]), int(params["height"])
+        fps = float(params.get("fps", 24))
+        frames = int(params["frames"])
+        steps = int(params.get("steps", 4))
+        delay = float(params.get("step_delay", 0.0))
+        seed = int(params.get("seed", 0))
+
+        for step in range(1, steps + 1):
+            ctx.progress(step, steps + 1, f"denoise {step}/{steps}")
+            time.sleep(delay)
+
+        if task == "i2v":
+            init = self.first_input(inputs, "init")
+            if init is None:
+                raise ValueError("i2v needs a start image")
+            base = ImageOps.fit(ImageOps.exif_transpose(Image.open(init.path)).convert("RGB"), (width, height))
+        else:
+            base = FakeEngine._pattern(width, height, seed)
+
+        audio = None
+        if params.get("audio"):
+            import numpy as np
+
+            sr = 48000
+            t = np.arange(int(sr * frames / fps)) / sr
+            audio = ctx.output_path("tone.wav")
+            write_wav(audio, 0.2 * np.sin(2 * math.pi * 440 * t), sr)
+
+        out = ctx.output_path(f"{task}-{seed}.mp4")
+        font = ImageFont.load_default(size=max(12, width // 30))
+        with VideoWriter(out, width, height, fps, audio=audio) as w:
+            for i in range(frames):
+                if i % 8 == 0:
+                    ctx.progress(steps + i / frames, steps + 1, f"encoding frame {i + 1}/{frames}")
+                # Slow push-in so motion is visible between contact-sheet frames.
+                z = 1.0 + 0.15 * i / max(frames - 1, 1)
+                cw, ch = int(width / z), int(height / z)
+                x, y = (width - cw) // 2, (height - ch) // 2
+                frame = base.crop((x, y, x + cw, y + ch)).resize((width, height))
+                draw = ImageDraw.Draw(frame)
+                draw.text((10, 10), f"{task} seed {seed}  frame {i + 1}/{frames}", fill=(255, 255, 255),
+                          font=font, stroke_width=2, stroke_fill=(0, 0, 0))
+                w.write(frame)
+        if audio is not None:
+            audio.unlink(missing_ok=True)
+        return [Output(out, {"seed": seed, "frames": frames, "fps": fps, "encoder": w.encoder})]
