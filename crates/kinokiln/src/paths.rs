@@ -91,6 +91,17 @@ impl Paths {
     pub fn worker_python(&self) -> PathBuf {
         self.engines_dir().join(".venv/bin/python")
     }
+    /// The uv project an engine's worker runs in: the shared `engines/` project, or
+    /// `engines/envs/<name>` for engines whose dependencies conflict with it.
+    pub fn env_project(&self, env: Option<&str>) -> PathBuf {
+        match env {
+            Some(name) => self.engines_dir().join("envs").join(name),
+            None => self.engines_dir(),
+        }
+    }
+    pub fn env_python(&self, env: Option<&str>) -> PathBuf {
+        self.env_project(env).join(".venv/bin/python")
+    }
     pub fn repo_presets(&self) -> PathBuf {
         self.repo.join("presets")
     }

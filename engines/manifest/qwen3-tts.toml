@@ -1,0 +1,42 @@
+id = "qwen3-tts"
+name = "Qwen3-TTS 1.7B (8-bit): preset, designed and cloned voices"
+family = "qwen3-tts"
+modality = "audio"
+tasks = ["tts"]
+features = ["voice_presets", "voice_design", "voice_clone"]
+license = "Apache-2.0"
+license_url = "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+commercial_ok = true
+# Measured on the M4 Max: 4.15 GB peak; an 8 s line takes about 4 s after a 12 s first load.
+peak_memory_gb = 5.0
+priority = 10
+impl = "kinokiln_worker.engines.qwen3_tts:Qwen3TtsEngine"
+notes = "Speech in 10 languages. Pick a preset voice (with an optional delivery style), describe a new voice (voice_description), or clone one from a 5-15 s sample. Outputs 24 kHz mono WAV."
+
+[[weights]]
+repo = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
+size_gb = 3.08
+
+[[weights]]
+repo = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit"
+size_gb = 3.08
+
+[[weights]]
+repo = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
+size_gb = 3.1
+
+[qwen3_tts]
+preset = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
+design = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit"
+clone = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
+
+[defaults]
+voice = "ryan"
+language = "auto"
+
+[limits]
+max_chars = 4000
+# Native voices: ryan, aiden (English); vivian, serena, uncle_fu, dylan, eric (Chinese);
+# ono_anna (Japanese); sohee (Korean). All speak every supported language.
+voices = ["ryan", "aiden", "vivian", "serena", "uncle_fu", "dylan", "eric", "ono_anna", "sohee"]
+languages = ["auto", "english", "chinese", "german", "italian", "portuguese", "spanish", "japanese", "korean", "french", "russian"]

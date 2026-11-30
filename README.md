@@ -1,8 +1,8 @@
 # Kinokiln
 
 A local generative media studio for Apple Silicon, driven by Claude Code. You ask Claude
-for images (and, in later milestones, video, voice and music); Kinokiln runs the models on
-your Mac's GPU and keeps everything in a searchable library with a live gallery.
+for images, video clips, voice-overs and music; Kinokiln runs the models on your Mac's GPU
+and keeps everything in a searchable library with a live gallery.
 
 ```
 Claude Code ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln serve (daemon) ──NDJSON──▶ Python model workers (MLX)
@@ -20,13 +20,19 @@ Claude Code ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln s
 ## Status
 
 Image generation, editing, upscaling, background removal (milestones 0 and 1),
-consistent characters (milestone 1.5) and video clips with sound (milestone 2) work end to
-end. Audio (voice, music) and editing clips together are next.
+consistent characters (milestone 1.5), video clips with sound (milestone 2), and speech,
+music and transcription (milestone 3) work end to end. Editing clips together is next.
 
 **Characters.** Save a person, mascot or product once (name, appearance, reference images)
 and pass `characters: ["maya"]` when generating or editing. Kinokiln adds the references and a
 line saying who is who, picks an engine that takes references, and tags the results so the
 gallery can show every image of that character. Up to two or three characters per image.
+A character can also have a saved voice (a preset, a described voice or a recorded
+sample) that `speech_generate` uses.
+
+**Audio.** Claude cannot hear, so audio results come with a waveform preview and a
+loudness measurement, and `audio_transcribe` (Whisper) lets it check what was actually
+said or sung, in generated speech or in a video clip's soundtrack.
 
 | Engine | Task | Licence | Download | Measured on M4 Max (36 GB) |
 |---|---|---|---|---|
@@ -35,10 +41,15 @@ gallery can show every image of that character. Up to two or three characters pe
 | `seedvr2-3b` (8-bit) | upscale (output capped at ~4.2 MP) | Apache-2.0 | 7.3 GB | ~50 s for 1024 to 2048, 14.7-16.2 GB peak |
 | `birefnet` | background removal (CPU) | MIT | 1.0 GB | ~4 s per image, up to 15 GB RSS; unloads after 30 s idle |
 | `ltx-2-3` (4-bit, distilled) | text/image to video with sound | LTX-2 Community (free under US$10M revenue) | 28.6 GB | 5 s clip: ~135 s at 768x448, ~204 s at 640x768; 17-19 GB peak |
+| `qwen3-tts` (1.7B, 8-bit) | speech: 9 preset voices, designed voices, cloning | Apache-2.0 | 9.3 GB | 10 s of speech in 1.5-4.3 s (12 s first load), 4.2-4.7 GB peak |
+| `ace-step-1-5` (turbo) | music: instrumentals and songs with lyrics | MIT | 10.1 GB | 30 s of music in 15-30 s (20 s first load), 16-18 GB peak |
+| `whisper-turbo` (large-v3-turbo) | transcription with word timings | MIT | 1.6 GB | 5 s clip in 0.7 s, 2.5 GB peak |
 
 Models load from their saved 8-bit copies in about 2 s. bf16 is slower here (9.8 s per
 Z-Image step, 33.6 GB peak) and 4-bit is slower still, so 8-bit is the default.
 `kinokiln pull <engine>` (or `engines_pull` from Claude Code) installs an engine.
+ACE-Step pins an older `transformers`, so it runs in its own Python environment
+(`engines/envs/acestep`), created when it is first installed.
 
 ## Setup
 
@@ -46,7 +57,7 @@ Requires Rust, [uv](https://docs.astral.sh/uv/) and ffmpeg.
 
 ```bash
 cargo build --release
-target/release/kinokiln setup      # creates the Python worker environment
+target/release/kinokiln setup      # creates the Python worker environments
 target/release/kinokiln doctor
 target/release/kinokiln smoke      # generates a test image and prints the gallery URL
 ```

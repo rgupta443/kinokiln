@@ -1,0 +1,33 @@
+id = "ace-step-1-5"
+name = "ACE-Step 1.5 turbo (music)"
+family = "acestep"
+modality = "audio"
+tasks = ["music"]
+features = ["lyrics"]
+license = "MIT"
+license_url = "https://github.com/ace-step/ACE-Step-1.5/blob/main/LICENSE"
+commercial_ok = true
+# ACE-Step pins transformers 4.x, so it runs in its own environment (engines/envs/acestep).
+env = "acestep"
+# Measured on the M4 Max: 17.9 GB peak; a 30 s instrumental takes 28 s after a 21 s load.
+peak_memory_gb = 19.0
+priority = 10
+impl = "kinokiln_worker.engines.acestep_music:AceStepEngine"
+notes = "Instrumentals or songs with sung lyrics, 10-240 s, 48 kHz stereo. Describe genre, mood, instruments and vocals in the prompt; put lyrics in sections ([verse], [chorus]). A language model plans tempo, key and structure first unless you set bpm/key. Trailing silence is trimmed, so a piece can come out a few seconds shorter than asked."
+
+[[weights]]
+repo = "ACE-Step/Ace-Step1.5"
+size_gb = 10.1
+
+[acestep]
+repo = "ACE-Step/Ace-Step1.5"
+dit = "acestep-v15-turbo"
+lm = "acestep-5Hz-lm-1.7B"
+
+[defaults]
+duration_s = 30
+steps = 8
+
+[limits]
+min_duration_s = 10
+max_duration_s = 240

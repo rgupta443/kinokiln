@@ -1,0 +1,21 @@
+id = "whisper-turbo"
+name = "Whisper large-v3-turbo"
+family = "whisper"
+modality = "audio"
+tasks = ["transcribe"]
+features = ["word_timestamps"]
+license = "MIT"
+license_url = "https://huggingface.co/openai/whisper-large-v3-turbo"
+commercial_ok = true
+# Measured on the M4 Max: 2.5 GB peak; 8 s of speech in 2 s.
+peak_memory_gb = 3.0
+priority = 10
+impl = "kinokiln_worker.engines.whisper_stt:WhisperEngine"
+notes = "Transcribes speech in ~100 languages with segment and word timings. Accepts audio files and video soundtracks."
+
+[[weights]]
+repo = "mlx-community/whisper-large-v3-turbo-asr-fp16"
+size_gb = 1.62
+
+[whisper]
+repo = "mlx-community/whisper-large-v3-turbo-asr-fp16"

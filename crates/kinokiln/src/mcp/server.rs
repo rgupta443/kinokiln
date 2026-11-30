@@ -19,12 +19,13 @@ use crate::paths::Paths;
 
 const INSTRUCTIONS: &str = "\
 Kinokiln is a local generative media studio running on this Mac's GPU (Apple Silicon, MLX): \
-images, consistent characters and video clips. \
+images, consistent characters, video clips, speech, music and transcription. \
 Generation runs as queued jobs in a local daemon, one at a time. \
 Generate tools wait up to `wait_s` seconds (default 60) and return the finished assets with \
 small previews; if a job is still running they return its job id, and jobs_wait continues \
 waiting. Jobs keep running if this session ends. \
-Anything that takes an image accepts an asset id (a_...) or an absolute file path. \
+Anything that takes a file (image, audio, video) accepts an asset id (a_...) or an absolute \
+file path. You cannot hear audio: check speech with audio_transcribe. \
 Every result includes file paths and a gallery URL the user can open. \
 Engines differ in licence: check commercial_ok before suggesting outputs for commercial use.";
 
@@ -123,6 +124,77 @@ pub struct VideoGenerateArgs {
     pub params: Option<Map<String, Value>>,
     /// Seconds to wait (default 60, max 600). Clips take minutes: expect job ids back and
     /// follow with jobs_wait.
+    pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SpeechGenerateArgs {
+    /// What to say, written as it should be spoken (spell out numbers and abbreviations
+    /// that could be misread). Line breaks split it into separately spoken parts.
+    pub text: String,
+    /// Preset voice (engines_list shows them; qwen3-tts: ryan, aiden, vivian, serena,
+    /// uncle_fu, dylan, eric, ono_anna, sohee). Default ryan.
+    pub voice: Option<String>,
+    /// Describe a new voice instead of a preset ("a warm, slightly husky woman in her 40s,
+    /// calm and reassuring").
+    pub voice_description: Option<String>,
+    /// Clone the voice in this recording (asset id or absolute path; audio or video, 5-15 s
+    /// of clean speech). Only use recordings of the user or of someone who agreed to it.
+    pub voice_sample: Option<String>,
+    /// Exactly what the voice sample says; makes cloning much more faithful.
+    pub voice_sample_text: Option<String>,
+    /// Delivery: emotion, pace, tone ("excited and fast", "whispering", "newsreader").
+    pub delivery: Option<String>,
+    /// A saved character (characters_list) whose saved voice to use.
+    pub character: Option<String>,
+    /// auto (default), english, chinese, german, italian, portuguese, spanish, japanese,
+    /// korean, french or russian.
+    pub language: Option<String>,
+    pub engine: Option<String>,
+    pub seed: Option<i64>,
+    pub params: Option<Map<String, Value>>,
+    /// Seconds to wait (default 60, max 600).
+    pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MusicGenerateArgs {
+    /// Style description: genre, mood, instruments, tempo feel, vocal type, production
+    /// ("warm lo-fi hip hop, dusty drums, mellow Rhodes, vinyl crackle").
+    pub prompt: String,
+    /// Song lyrics with section tags on their own lines ([verse], [chorus], [bridge],
+    /// [outro]). Omit for an instrumental.
+    pub lyrics: Option<String>,
+    /// Length in seconds (default 30; 10-240).
+    pub duration_s: Option<f64>,
+    /// "exact": exactly duration_s, fading out at the end (default for instrumentals).
+    /// "natural": the piece's own ending, often a few seconds shorter (default for songs,
+    /// so they do not stop mid-line).
+    pub fit: Option<String>,
+    /// Tempo in beats per minute (30-300). Omit to let the model choose.
+    pub bpm: Option<u32>,
+    /// Key and scale, e.g. "C major", "F# minor".
+    pub key: Option<String>,
+    /// Language of the lyrics, e.g. en, es, ja (default: detected).
+    pub vocal_language: Option<String>,
+    pub engine: Option<String>,
+    pub seed: Option<i64>,
+    pub steps: Option<u32>,
+    pub params: Option<Map<String, Value>>,
+    /// Seconds to wait (default 60, max 600).
+    pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AudioTranscribeArgs {
+    /// Audio or video file: asset id or absolute path.
+    pub audio: String,
+    /// Language hint such as en, es, fr (default: detected).
+    pub language: Option<String>,
+    pub engine: Option<String>,
+    /// Include per-word timings in the result (default false; always stored on the job).
+    pub words: Option<bool>,
+    /// Seconds to wait (default 60, max 600).
     pub wait_s: Option<u64>,
 }
 
@@ -276,6 +348,10 @@ pub struct CharacterSaveArgs {
     /// Asset ids to drop from the references.
     pub remove_refs: Option<Vec<String>>,
     pub lora: Option<CharacterLoraArg>,
+    /// The character's voice for speech_generate: one of preset, description or sample
+    /// (asset id or absolute path of a 5-15 s recording, with sample_text), plus an
+    /// optional default delivery. An empty object removes it.
+    pub voice: Option<crate::models::CharacterVoice>,
     pub tags: Option<Vec<String>>,
     pub notes: Option<String>,
     /// true deletes the character (images made with it stay in the library).
@@ -654,6 +730,108 @@ impl KinokilnMcp {
     }
 
     #[tool(
+        description = "Speak text aloud: a preset voice, a voice designed from a description, \
+        a cloned voice from a short sample, or a saved character's voice. Returns a WAV with a \
+        waveform preview. You cannot hear it: use audio_transcribe to check the words."
+    )]
+    async fn speech_generate(
+        &self,
+        Parameters(a): Parameters<SpeechGenerateArgs>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> ToolResult {
+        let mut params = a.params.unwrap_or_default();
+        params.insert("text".into(), json!(a.text));
+        put(&mut params, "voice", a.voice);
+        put(&mut params, "voice_description", a.voice_description);
+        put(&mut params, "voice_sample_text", a.voice_sample_text);
+        put(&mut params, "delivery", a.delivery);
+        put(&mut params, "language", a.language);
+        put(&mut params, "seed", a.seed);
+        let inputs = a
+            .voice_sample
+            .map(|v| {
+                vec![NewInput {
+                    asset: v,
+                    role: "voice".into(),
+                }]
+            })
+            .unwrap_or_default();
+        let job = NewJob {
+            kind: "audio.speech".into(),
+            engine: a.engine,
+            params,
+            inputs,
+            characters: a.character.into_iter().collect(),
+            ..Default::default()
+        };
+        let id = try_tool!(self.submit(&job).await);
+        self.wait_jobs(&[id], wait_of(a.wait_s), &meta, &peer, true)
+            .await
+    }
+
+    #[tool(
+        description = "Generate music: an instrumental or a song with sung lyrics, from a style \
+        description. Runs on the local GPU; returns audio with a waveform preview, or job ids \
+        to follow with jobs_wait."
+    )]
+    async fn music_generate(
+        &self,
+        Parameters(a): Parameters<MusicGenerateArgs>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> ToolResult {
+        let mut params = a.params.unwrap_or_default();
+        params.insert("prompt".into(), json!(a.prompt));
+        put(&mut params, "lyrics", a.lyrics);
+        put(&mut params, "duration_s", a.duration_s);
+        put(&mut params, "fit", a.fit);
+        put(&mut params, "bpm", a.bpm);
+        put(&mut params, "key", a.key);
+        put(&mut params, "vocal_language", a.vocal_language);
+        put(&mut params, "seed", a.seed);
+        put(&mut params, "steps", a.steps);
+        let job = NewJob {
+            kind: "audio.music".into(),
+            engine: a.engine,
+            params,
+            ..Default::default()
+        };
+        let id = try_tool!(self.submit(&job).await);
+        self.wait_jobs(&[id], wait_of(a.wait_s), &meta, &peer, true)
+            .await
+    }
+
+    #[tool(
+        description = "Transcribe speech in an audio file or a video's soundtrack: text, \
+        language and timed segments. Use it to check generated speech or clips with dialogue, \
+        since you cannot listen to audio."
+    )]
+    async fn audio_transcribe(
+        &self,
+        Parameters(a): Parameters<AudioTranscribeArgs>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> ToolResult {
+        let mut params = Map::new();
+        put(&mut params, "language", a.language);
+        put(&mut params, "words", a.words);
+        let job = NewJob {
+            kind: "audio.transcribe".into(),
+            engine: a.engine,
+            params,
+            inputs: vec![NewInput {
+                asset: a.audio,
+                role: "init".into(),
+            }],
+            ..Default::default()
+        };
+        let id = try_tool!(self.submit(&job).await);
+        self.wait_jobs(&[id], wait_of(a.wait_s), &meta, &peer, false)
+            .await
+    }
+
+    #[tool(
         description = "Crop, resize, AI-upscale or remove the background of an image. \
         Crop and resize are instant; upscale and remove_background run on a model."
     )]
@@ -909,6 +1087,7 @@ impl KinokilnMcp {
             "add_refs": a.add_refs.map(refs).unwrap_or_default(),
             "remove_refs": a.remove_refs.unwrap_or_default(),
             "lora": a.lora,
+            "voice": a.voice,
             "tags": a.tags,
             "notes": a.notes,
             "delete": a.delete.unwrap_or(false),

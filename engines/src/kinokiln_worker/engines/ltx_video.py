@@ -21,27 +21,11 @@ Manifest ``[ltx]`` table:
 from __future__ import annotations
 
 import os
-import threading
 import time
-from pathlib import Path
 from typing import Any
 
 from kinokiln_worker.base import Engine, Input, LoadContext, Output, RunContext
-
-
-def _models_dir() -> Path:
-    return Path(os.environ.get("KINOKILN_HOME", Path.home() / "Kinokiln")) / "models" / "ltx"
-
-
-def _dir_size(path: Path) -> int:
-    total = 0
-    for dirpath, _dirs, files in os.walk(path):
-        for name in files:
-            try:
-                total += os.lstat(os.path.join(dirpath, name)).st_size
-            except OSError:
-                pass
-    return total
+from kinokiln_worker.download import is_complete, models_dir, pull_repos
 
 
 class _Progress:
@@ -75,14 +59,14 @@ class LtxVideoEngine(Engine):
         self.files: list[str] = list(cfg["files"])
         self.gemma_repo: str = cfg["gemma_repo"]
         self.low_ram_streaming = bool(cfg.get("low_ram_streaming", False))
-        self.model_dir = _models_dir() / self.repo.split("/")[-1]
-        self.gemma_dir = _models_dir() / self.gemma_repo.split("/")[-1]
+        self.model_dir = models_dir("ltx", self.repo.split("/")[-1])
+        self.gemma_dir = models_dir("ltx", self.gemma_repo.split("/")[-1])
         self.pipe = None
 
     # -- weights -----------------------------------------------------------------------
 
     def _installed(self) -> bool:
-        return (self.model_dir / ".complete").exists() and (self.gemma_dir / ".complete").exists()
+        return is_complete(self.model_dir) and is_complete(self.gemma_dir)
 
     def load(self, ctx: LoadContext) -> None:
         if self._installed():
@@ -101,33 +85,9 @@ class LtxVideoEngine(Engine):
         )
 
     def pull(self, ctx: RunContext) -> list[Output]:
-        from huggingface_hub import snapshot_download
-
-        expected = sum(float(w.get("size_gb", 0)) for w in self.manifest.get("weights", [])) * 1e9
-        targets = [(self.repo, self.model_dir, self.files), (self.gemma_repo, self.gemma_dir, None)]
-        stop = threading.Event()
-
-        def watch() -> None:
-            while not stop.wait(2.0):
-                got = sum(_dir_size(d) for _, d, _ in targets)
-                try:
-                    ctx.progress(min(got / max(expected, 1), 0.99) * 100, 100,
-                                 f"downloading {got / 1e9:.1f} / {expected / 1e9:.1f} GB")
-                except Exception:
-                    return  # cancelled; the download below is interrupted by the kill
-
-        watcher = threading.Thread(target=watch, daemon=True, name="download-watch")
-        watcher.start()
-        try:
-            for repo, dest, patterns in targets:
-                if (dest / ".complete").exists():
-                    continue
-                dest.mkdir(parents=True, exist_ok=True)
-                snapshot_download(repo, local_dir=str(dest), allow_patterns=patterns)
-                (dest / ".complete").write_text(repo + "\n")
-        finally:
-            stop.set()
-            watcher.join(timeout=3)
+        expected = sum(float(w.get("size_gb", 0)) for w in self.manifest.get("weights", []))
+        pull_repos(ctx, [(self.repo, self.model_dir, self.files), (self.gemma_repo, self.gemma_dir, None)],
+                   expected)
         self._open()
         return []
 

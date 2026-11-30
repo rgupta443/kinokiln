@@ -1,5 +1,6 @@
 //! Types shared by the daemon API, the MCP shim and the gallery (serialized as JSON).
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -83,6 +84,9 @@ pub struct Job {
     pub load_s: Option<f64>,
     pub run_s: Option<f64>,
     pub peak_memory_gb: Option<f64>,
+    /// Data results that are not files (a transcript).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
     /// Output assets (filled when reading).
     #[serde(default)]
     pub assets: Vec<Asset>,
@@ -222,6 +226,9 @@ pub struct Character {
     pub refs: Vec<CharacterRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lora: Option<CharacterLora>,
+    /// How the character sounds in speech_generate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<CharacterVoice>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -230,6 +237,27 @@ pub struct Character {
     pub created_at: f64,
     #[serde(default)]
     pub updated_at: f64,
+}
+
+/// A character's voice: exactly one of a preset voice, a description (a designed voice) or
+/// a recorded sample (a cloned voice), plus an optional default delivery.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, JsonSchema)]
+pub struct CharacterVoice {
+    /// Preset voice name (e.g. ryan, serena).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    /// A description to design the voice from ("a bright, friendly young woman").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// A voice sample to clone: asset id (or, when saving, an absolute path).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<String>,
+    /// Exactly what the sample says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_text: Option<String>,
+    /// Default delivery ("warm and upbeat").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -273,6 +301,9 @@ pub struct CharacterSave {
     /// Sets the LoRA; `{"path": ""}` removes it.
     #[serde(default)]
     pub lora: Option<CharacterLora>,
+    /// Sets the voice; an empty object removes it.
+    #[serde(default)]
+    pub voice: Option<CharacterVoice>,
     #[serde(default)]
     pub tags: Option<Vec<String>>,
     #[serde(default)]

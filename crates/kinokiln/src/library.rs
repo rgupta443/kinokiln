@@ -111,6 +111,32 @@ impl Library {
             }));
         }
 
+        let mut audio_meta = None;
+        if kind == "audio" {
+            let info = crate::audio::probe(&dest)?;
+            duration_s = Some(info.duration_s);
+            // A waveform for the gallery card and as the preview Claude sees.
+            let t = self.paths.thumbs().join(format!("{id}.jpg"));
+            let wave = crate::audio::waveform(&dest, media::THUMB_MAX, media::THUMB_MAX / 2)?;
+            media::write_jpeg_fit(&wave, media::THUMB_MAX, 85, &t)?;
+            let p = self.paths.previews().join(format!("{id}.jpg"));
+            let wave = crate::audio::waveform(&dest, media::PREVIEW_MAX, media::PREVIEW_MAX / 4)?;
+            media::write_jpeg_fit(&wave, media::PREVIEW_MAX, 85, &p)?;
+            thumb = Some(path_str(&t));
+            preview = Some(path_str(&p));
+            let mut m = json!({
+                "sample_rate": info.sample_rate,
+                "channels": info.channels,
+                "codec": info.codec,
+                "preview": "waveform of the whole file, left to right",
+            });
+            if let Some((lufs, peak)) = crate::audio::loudness(&dest) {
+                m["loudness_lufs"] = json!((lufs * 10.0).round() / 10.0);
+                m["true_peak_db"] = json!((peak * 10.0).round() / 10.0);
+            }
+            audio_meta = Some(m);
+        }
+
         let mut parents_ok = true;
         for p in &prov.parents {
             match self.store.get_asset(&p.asset_id)? {
@@ -148,7 +174,7 @@ impl Library {
                 } else {
                     prov.meta.clone()
                 };
-                if let (Some(vm), Some(obj)) = (video_meta, m.as_object_mut()) {
+                if let (Some(vm), Some(obj)) = (video_meta.or(audio_meta), m.as_object_mut()) {
                     for (k, v) in vm.as_object().into_iter().flatten() {
                         obj.entry(k.clone()).or_insert(v.clone());
                     }

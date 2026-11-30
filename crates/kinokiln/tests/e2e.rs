@@ -393,6 +393,10 @@ async fn mcp_tools_end_to_end() {
         "presets_list",
         "characters_list",
         "character_save",
+        "video_generate",
+        "speech_generate",
+        "music_generate",
+        "audio_transcribe",
     ] {
         assert!(
             tools.contains(&name.to_string()),
@@ -881,4 +885,158 @@ async fn video_end_to_end() {
     assert_eq!(r.is_error, Some(true), "an image engine cannot do t2v");
 
     e.daemon.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn audio_end_to_end() {
+    let e = env().await;
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let server = KinokilnMcp::new(e.paths.clone(), false);
+    tokio::spawn(async move {
+        let running = server.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let client = ().serve(client_io).await.unwrap();
+    let call = |name: &'static str, a: Value| {
+        let client = &client;
+        async move {
+            client
+                .call_tool(CallToolRequestParams::new(name).with_arguments(args(a)))
+                .await
+                .unwrap()
+        }
+    };
+
+    // Speech with a preset voice: an audio asset with a waveform preview.
+    let r = call(
+        "speech_generate",
+        json!({ "text": "Hello from the studio. This is a test.", "voice": "Aiden",
+                "engine": "fake-audio", "seed": 5 }),
+    )
+    .await;
+    assert_ne!(r.is_error, Some(true), "{:?}", text_of(&r));
+    let body = text_of(&r);
+    let first = &body["jobs"][0];
+    assert_eq!(first["status"], "succeeded", "{body}");
+    let a = &first["assets"][0];
+    assert_eq!(a["kind"], "audio");
+    assert!(a["duration_s"].as_f64().unwrap() > 2.0, "{a}");
+    assert_eq!(a["sample_rate"], 24000);
+    assert_eq!(images_of(&r), 1, "the waveform comes back as the preview");
+    let speech = a["asset_id"].as_str().unwrap().to_string();
+    let j = job(&e.client, first["job_id"].as_str().unwrap()).await;
+    assert_eq!(j["params"]["mode"], "preset");
+    assert_eq!(j["params"]["voice"], "aiden");
+    let d = e
+        .client
+        .get_value(&format!("/api/assets/{speech}"))
+        .await
+        .unwrap();
+    assert_eq!(d["prompt"], "Hello from the studio. This is a test.");
+    assert!(std::path::Path::new(d["thumb"].as_str().unwrap()).exists());
+
+    // Transcribing it: the transcript is the job's result and is remembered on the asset.
+    let r = call(
+        "audio_transcribe",
+        json!({ "audio": speech, "engine": "fake-audio", "words": true }),
+    )
+    .await;
+    let body = text_of(&r);
+    let t = &body["jobs"][0];
+    assert_eq!(t["status"], "succeeded", "{body}");
+    assert_eq!(t["assets"].as_array().unwrap().len(), 0);
+    assert_eq!(t["source_asset_id"], speech.as_str());
+    assert!(t["transcript"]["text"].as_str().unwrap().starts_with("word0"));
+    assert!(t["transcript"]["segments"][0]["words"].is_array());
+    let r = call("assets_get", json!({ "asset_id": speech, "preview": false })).await;
+    let got = text_of(&r);
+    assert!(got.to_string().contains("word0"), "transcript on the asset: {got}");
+
+    // A designed voice, and a cloned one (from the speech we just made).
+    let r = call(
+        "speech_generate",
+        json!({ "text": "Designed.", "voice_description": "a deep calm voice", "engine": "fake-audio" }),
+    )
+    .await;
+    let j = job(&e.client, text_of(&r)["jobs"][0]["job_id"].as_str().unwrap()).await;
+    assert_eq!(j["params"]["mode"], "design");
+    let r = call(
+        "speech_generate",
+        json!({ "text": "Cloned.", "voice_sample": speech, "voice_sample_text": "Hello",
+                "engine": "fake-audio" }),
+    )
+    .await;
+    let body = text_of(&r);
+    assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+    let cloned = body["jobs"][0]["assets"][0]["asset_id"].as_str().unwrap();
+    let d = e
+        .client
+        .get_value(&format!("/api/assets/{cloned}"))
+        .await
+        .unwrap();
+    assert_eq!(d["parents"][0]["role"], "voice");
+
+    // A character's saved voice is used, and its clips are tagged with the character.
+    let r = call(
+        "character_save",
+        json!({ "name": "Nova", "voice": { "description": "bright and quick", "delivery": "upbeat" } }),
+    )
+    .await;
+    assert_ne!(r.is_error, Some(true), "{:?}", text_of(&r));
+    let r = call(
+        "speech_generate",
+        json!({ "text": "I'm Nova.", "character": "nova", "engine": "fake-audio" }),
+    )
+    .await;
+    let body = text_of(&r);
+    assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+    let j = job(&e.client, body["jobs"][0]["job_id"].as_str().unwrap()).await;
+    assert_eq!(j["params"]["voice_description"], "bright and quick");
+    assert_eq!(j["params"]["delivery"], "upbeat");
+    let tagged = e
+        .client
+        .get_value("/api/assets?tag=character:nova")
+        .await
+        .unwrap();
+    assert_eq!(tagged["assets"].as_array().unwrap().len(), 1, "{tagged}");
+
+    // Music: stereo, the requested length, instrumental without lyrics.
+    let r = call(
+        "music_generate",
+        json!({ "prompt": "warm lo-fi beat", "duration_s": 4, "bpm": 90, "engine": "fake-audio" }),
+    )
+    .await;
+    let body = text_of(&r);
+    assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+    let m = &body["jobs"][0]["assets"][0];
+    assert_eq!(m["channels"], 2);
+    assert!((m["duration_s"].as_f64().unwrap() - 4.0).abs() < 0.1, "{m}");
+    let j = job(&e.client, body["jobs"][0]["job_id"].as_str().unwrap()).await;
+    assert_eq!(j["params"]["instrumental"], true);
+
+    // Clear errors.
+    for (tool, a) in [
+        ("speech_generate", json!({ "text": "x", "voice": "nobody", "engine": "fake-audio" })),
+        ("speech_generate", json!({ "text": "x", "voice": "ryan", "voice_description": "y", "engine": "fake-audio" })),
+        ("speech_generate", json!({ "text": " ", "engine": "fake-audio" })),
+        ("music_generate", json!({ "prompt": "x", "duration_s": 600, "engine": "fake-audio" })),
+        ("audio_transcribe", json!({ "audio": "a_missing", "engine": "fake-audio" })),
+        // An image is not something to transcribe.
+        ("speech_generate", json!({ "text": "x", "voice_sample": "/nonexistent.wav", "engine": "fake-audio" })),
+    ] {
+        let r = call(tool, a.clone()).await;
+        assert_eq!(r.is_error, Some(true), "{tool} {a} should fail: {:?}", text_of(&r));
+    }
+    let r = call(
+        "image_generate",
+        json!({ "prompt": "x", "engine": "fake", "params": { "steps": 1, "step_delay": 0.0 } }),
+    )
+    .await;
+    let img = text_of(&r)["jobs"][0]["assets"][0]["asset_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = call("audio_transcribe", json!({ "audio": img, "engine": "fake-audio" })).await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(format!("{:?}", r.content).contains("audio or video"));
 }

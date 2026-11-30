@@ -98,6 +98,10 @@ CREATE TABLE characters(
 );
 CREATE INDEX assets_by_character ON assets(character_id);
 "#,
+    r#"
+-- Results that are data rather than files (transcripts).
+ALTER TABLE jobs ADD COLUMN result TEXT;
+"#,
 ];
 
 pub struct Store {
@@ -123,7 +127,7 @@ pub struct AssetUpdate {
 }
 
 const JOB_COLS: &str = "id, kind, engine, status, priority, request, params, inputs, progress, \
-    stage, error, created_at, started_at, finished_at, load_s, run_s, peak_memory_gb";
+    stage, error, created_at, started_at, finished_at, load_s, run_s, peak_memory_gb, result";
 
 const ASSET_COLS: &str = "id, kind, path, thumb, preview, sha256, mime, width, height, \
     duration_s, job_id, origin, prompt, seed, engine, license, commercial_ok, title, tags, \
@@ -171,7 +175,7 @@ impl Store {
         conn.execute(
             &format!(
                 "INSERT INTO jobs ({JOB_COLS}) VALUES \
-                 (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+                 (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
             ),
             params![
                 job.id,
@@ -191,6 +195,7 @@ impl Store {
                 job.load_s,
                 job.run_s,
                 job.peak_memory_gb,
+                job.result.as_ref().map(Value::to_string),
             ],
         )?;
         Ok(())
@@ -310,6 +315,16 @@ impl Store {
         conn.execute(
             "UPDATE jobs SET load_s = ?2 WHERE id = ?1",
             params![id, load_s],
+        )?;
+        Ok(())
+    }
+
+    /// Record a job's data result (a transcript), as opposed to output files.
+    pub fn set_job_result(&self, id: &str, result: &Value) -> anyhow::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE jobs SET result = ?2 WHERE id = ?1",
+            params![id, result.to_string()],
         )?;
         Ok(())
     }
@@ -490,6 +505,16 @@ impl Store {
         self.get_asset(id)
     }
 
+    /// Set one key of an asset's `meta` (e.g. its transcript).
+    pub fn set_asset_meta(&self, id: &str, key: &str, value: &Value) -> anyhow::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE assets SET meta = json_set(COALESCE(meta, '{}'), '$.' || ?2, json(?3)) WHERE id = ?1",
+            params![id, key, value.to_string()],
+        )?;
+        Ok(())
+    }
+
     pub fn parents(&self, id: &str) -> anyhow::Result<Vec<Lineage>> {
         self.lineage(
             "SELECT parent, role FROM asset_parents WHERE child = ?1",
@@ -598,6 +623,9 @@ fn job_from_row(r: &Row) -> rusqlite::Result<Job> {
         load_s: r.get(14)?,
         run_s: r.get(15)?,
         peak_memory_gb: r.get(16)?,
+        result: r
+            .get::<_, Option<String>>(17)?
+            .and_then(|t| serde_json::from_str(&t).ok()),
         assets: Vec::new(),
     })
 }
@@ -658,6 +686,7 @@ mod tests {
             load_s: None,
             run_s: None,
             peak_memory_gb: None,
+            result: None,
             assets: vec![],
         }
     }
@@ -819,6 +848,7 @@ mod tests {
                 label: Some("face".into()),
             }],
             lora: None,
+            voice: None,
             tags: vec![],
             notes: None,
             created_at: 1.0,

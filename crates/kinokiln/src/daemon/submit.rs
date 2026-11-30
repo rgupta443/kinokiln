@@ -64,12 +64,19 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
                 Plan::Engine { task: op }
             }
         }
+        "audio.speech" => Plan::Engine { task: "tts".into() },
+        "audio.music" => Plan::Engine {
+            task: "music".into(),
+        },
+        "audio.transcribe" => Plan::Engine {
+            task: "transcribe".into(),
+        },
         "engine.pull" => Plan::Pull,
         other => return Err(ApiError::bad(format!("unknown job kind {other:?}"))),
     };
     if !req.characters.is_empty() && !matches!(plan, Plan::Engine { .. }) {
         return Err(ApiError::bad(
-            "characters apply to image generation and editing only",
+            "characters apply to image generation, editing and speech only",
         ));
     }
 
@@ -88,6 +95,10 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
     if matches!(req.kind.as_str(), "image.edit" | "image.transform") && !has_init {
         return Err(ApiError::bad(format!("{} needs an input image", req.kind)));
     }
+    if req.kind == "audio.transcribe" && !has_init {
+        return Err(ApiError::bad("audio.transcribe needs an audio or video file"));
+    }
+    check_input_kinds(shared, &req.kind, &inputs)?;
 
     let request = serde_json::to_value(&req).unwrap_or(Value::Null);
     let mut job = Job {
@@ -108,6 +119,7 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
         load_s: None,
         run_s: None,
         peak_memory_gb: None,
+        result: None,
         assets: vec![],
     };
 
@@ -119,12 +131,18 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
                      image_generate (characters: [...]) and pass it as the video's start image",
                 ));
             }
+            if !req.characters.is_empty() && matches!(task.as_str(), "music" | "transcribe" | "upscale" | "remove_background") {
+                return Err(ApiError::bad(format!(
+                    "{} does not take characters",
+                    req.kind
+                )));
+            }
             let chars = characters::load(shared, &req.characters)?;
             let wants_refs = job.inputs.iter().any(|i| i.role == "reference");
             let feature = if wants_refs {
                 Some("reference_image")
             } else {
-                characters::needed_feature(&chars)
+                characters::needed_feature(&chars, &task)
             };
             let spec = pick_engine(shared, req.engine.as_deref(), Some(&task), feature, true)?;
             if wants_refs && !spec.has_feature("reference_image") {
@@ -155,7 +173,8 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
                     .and_then(|a| Some((a.width?, a.height?))),
                 None => None,
             };
-            job.params = resolve_params(shared, spec, &task, &params, init_dims)?;
+            let voice_sample = job.inputs.iter().any(|i| i.role == "voice");
+            job.params = resolve_params(shared, spec, &task, &params, init_dims, voice_sample)?;
             job.engine = Some(spec.id.clone());
             shared.store.insert_job(&job)?;
             shared.wake();
@@ -264,6 +283,7 @@ fn resolve_params(
     task: &str,
     req: &Map<String, Value>,
     init_dims: Option<(u32, u32)>,
+    voice_sample: bool,
 ) -> Result<Value, ApiError> {
     let mut p: Map<String, Value> = spec.defaults.clone();
 
@@ -328,7 +348,7 @@ fn resolve_params(
         }
         p.insert(prompt_key.into(), json!(append_phrase(&text, &suffix)));
     }
-    if matches!(task, "t2i" | "edit" | "t2v" | "i2v")
+    if matches!(task, "t2i" | "edit" | "t2v" | "i2v" | "music")
         && p.get(prompt_key)
             .and_then(Value::as_str)
             .is_none_or(|s| s.trim().is_empty())
@@ -336,6 +356,12 @@ fn resolve_params(
         return Err(ApiError::bad(format!("{prompt_key} is required")));
     }
 
+    if task == "tts" {
+        speech_params(&mut p, req, spec, voice_sample)?;
+    }
+    if task == "music" {
+        music_params(&mut p, spec)?;
+    }
     if task == "t2i" {
         let (w, h) = size_for(&p, spec)?;
         p.insert("width".into(), json!(w));
@@ -501,6 +527,144 @@ fn frames_for(p: &Map<String, Value>, spec: &EngineSpec) -> Result<(u32, f64), A
         )));
     }
     Ok((n, fps))
+}
+
+/// The kinds of file each job kind takes as input.
+fn check_input_kinds(shared: &Shared, kind: &str, inputs: &[InputRef]) -> Result<(), ApiError> {
+    for i in inputs {
+        let Some(asset) = shared.store.get_asset(&i.asset_id)? else {
+            continue;
+        };
+        let ok: &[&str] = match (kind, i.role.as_str()) {
+            ("audio.transcribe", _) => &["audio", "video"],
+            ("audio.speech", "voice") => &["audio", "video"],
+            ("audio.speech" | "audio.music", _) => &[],
+            ("engine.pull", _) => &[],
+            _ => &["image"],
+        };
+        if !ok.contains(&asset.kind.as_str()) {
+            let want = if ok.is_empty() {
+                "no input files".to_string()
+            } else {
+                ok.join(" or ")
+            };
+            return Err(ApiError::bad(format!(
+                "{kind} takes {want} as {}; {} is {}",
+                i.role, asset.id, asset.kind
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Speech: work out how the voice is chosen. A voice sample means cloning, a description
+/// means designing a new voice, otherwise one of the engine's preset voices.
+fn speech_params(
+    p: &mut Map<String, Value>,
+    req: &Map<String, Value>,
+    spec: &EngineSpec,
+    voice_sample: bool,
+) -> Result<(), ApiError> {
+    let text = p.get("text").and_then(Value::as_str).unwrap_or("").trim();
+    if text.is_empty() {
+        return Err(ApiError::bad("text is required"));
+    }
+    let max_chars = spec.limit_u32("max_chars").unwrap_or(4000) as usize;
+    if text.chars().count() > max_chars {
+        return Err(ApiError::bad(format!(
+            "text is longer than {}'s limit of {max_chars} characters; split it into several clips",
+            spec.id
+        )));
+    }
+    let nonempty = |m: &Map<String, Value>, k: &str| {
+        m.get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let described = nonempty(p, "voice_description");
+    let asked_voice = nonempty(req, "voice");
+    let mode = match (voice_sample, &described) {
+        (true, Some(_)) => {
+            return Err(ApiError::bad(
+                "give either a voice sample (cloning) or a voice_description, not both",
+            ));
+        }
+        (true, None) => "clone",
+        (false, Some(_)) => "design",
+        (false, None) => "preset",
+    };
+    if mode != "preset" {
+        if asked_voice.is_some() {
+            return Err(ApiError::bad(format!(
+                "voice names a preset voice; it cannot be combined with {}",
+                if mode == "clone" {
+                    "a voice sample"
+                } else {
+                    "voice_description"
+                }
+            )));
+        }
+        p.remove("voice");
+    } else {
+        let voice = nonempty(p, "voice")
+            .ok_or_else(|| ApiError::bad("give a voice, a voice_description or a voice sample"))?
+            .to_lowercase();
+        if let Some(known) = spec.limits.get("voices").and_then(Value::as_array) {
+            let names: Vec<&str> = known.iter().filter_map(Value::as_str).collect();
+            if !names.contains(&voice.as_str()) {
+                return Err(ApiError::bad(format!(
+                    "unknown voice {voice:?}; {} has {names:?}, or describe one with voice_description",
+                    spec.id
+                )));
+            }
+        }
+        p.insert("voice".into(), json!(voice));
+    }
+    p.insert("mode".into(), json!(mode));
+    Ok(())
+}
+
+/// Music: length within the engine's range, instrumental when there are no lyrics.
+fn music_params(p: &mut Map<String, Value>, spec: &EngineSpec) -> Result<(), ApiError> {
+    let d = p.get("duration_s").and_then(Value::as_f64).unwrap_or(30.0);
+    let min = spec.limit_u32("min_duration_s").unwrap_or(10) as f64;
+    let max = spec.limit_u32("max_duration_s").unwrap_or(240) as f64;
+    if !(min..=max).contains(&d) {
+        return Err(ApiError::bad(format!(
+            "duration_s must be between {min} and {max} for {}",
+            spec.id
+        )));
+    }
+    p.insert("duration_s".into(), json!(d));
+    if let Some(bpm) = p.get("bpm").filter(|v| !v.is_null()) {
+        match bpm.as_u64() {
+            Some(b) if (30..=300).contains(&b) => {}
+            _ => return Err(ApiError::bad("bpm must be a whole number from 30 to 300")),
+        }
+    }
+    let lyrics = p
+        .get("lyrics")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    // Instrumentals are cut to the exact length (with a fade); songs keep their own ending
+    // so they do not stop mid-line, unless asked otherwise.
+    let default_fit = if lyrics.is_empty() { "exact" } else { "natural" };
+    let fit = p
+        .get("fit")
+        .and_then(Value::as_str)
+        .unwrap_or(default_fit)
+        .to_string();
+    if !matches!(fit.as_str(), "exact" | "natural") {
+        return Err(ApiError::bad("fit is \"exact\" or \"natural\""));
+    }
+    p.insert("fit".into(), json!(fit));
+    p.insert("instrumental".into(), json!(lyrics.is_empty()));
+    p.insert("lyrics".into(), json!(lyrics));
+    Ok(())
 }
 
 fn random_seed() -> u64 {
@@ -677,6 +841,61 @@ mod tests {
         );
         assert!(frames_for(&params(json!({"duration_s": 0.0})), &s).is_err());
         assert!(frames_for(&params(json!({"fps": 120})), &s).is_err());
+    }
+
+    fn tts_spec() -> EngineSpec {
+        let mut s = spec("tts", &["tts"], true, 0);
+        s.limits
+            .insert("voices".into(), json!(["ryan", "aiden", "serena"]));
+        s.limits.insert("max_chars".into(), json!(40));
+        s.defaults.insert("voice".into(), json!("ryan"));
+        s
+    }
+
+    #[test]
+    fn speech_picks_preset_design_or_clone() {
+        let s = tts_spec();
+        let run = |req: Value, sample: bool| {
+            let req = params(req);
+            let mut p = s.defaults.clone();
+            p.extend(req.clone());
+            speech_params(&mut p, &req, &s, sample).map(|_| p)
+        };
+        let p = run(json!({"text": "Hello there."}), false).unwrap();
+        assert_eq!((p["mode"].as_str(), p["voice"].as_str()), (Some("preset"), Some("ryan")));
+        let p = run(json!({"text": "Hi", "voice": "Aiden"}), false).unwrap();
+        assert_eq!(p["voice"], "aiden");
+        let p = run(json!({"text": "Hi", "voice_description": "a warm low voice"}), false).unwrap();
+        assert_eq!(p["mode"], "design");
+        assert!(p.get("voice").is_none(), "the default preset voice is dropped");
+        let p = run(json!({"text": "Hi"}), true).unwrap();
+        assert_eq!(p["mode"], "clone");
+        assert!(run(json!({"text": "Hi", "voice": "nobody"}), false).is_err());
+        assert!(run(json!({"text": "Hi", "voice": "aiden"}), true).is_err());
+        assert!(run(json!({"text": "Hi", "voice_description": "x"}), true).is_err());
+        assert!(run(json!({"text": "  "}), false).is_err());
+        assert!(run(json!({"text": "x".repeat(41)}), false).is_err());
+    }
+
+    #[test]
+    fn music_lengths_and_instrumental() {
+        let s = spec("m", &["music"], true, 0);
+        let mut p = params(json!({"duration_s": 45, "lyrics": "  "}));
+        music_params(&mut p, &s).unwrap();
+        assert_eq!(p["instrumental"], true);
+        let mut p = params(json!({"lyrics": "[verse]\nla la", "bpm": 120}));
+        music_params(&mut p, &s).unwrap();
+        assert_eq!((p["instrumental"].as_bool(), p["duration_s"].as_f64()), (Some(false), Some(30.0)));
+        assert!(music_params(&mut params(json!({"duration_s": 5})), &s).is_err());
+        assert!(music_params(&mut params(json!({"duration_s": 600})), &s).is_err());
+        assert!(music_params(&mut params(json!({"bpm": 12})), &s).is_err());
+        assert!(music_params(&mut params(json!({"fit": "loose"})), &s).is_err());
+        let mut p = params(json!({}));
+        music_params(&mut p, &s).unwrap();
+        assert_eq!(p["fit"], "exact");
+        let mut p = params(json!({"lyrics": "[chorus]\nla"}));
+        music_params(&mut p, &s).unwrap();
+        assert_eq!(p["fit"], "natural", "songs keep their ending");
     }
 
     #[test]

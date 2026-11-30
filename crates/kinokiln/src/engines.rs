@@ -51,6 +51,10 @@ pub struct EngineSpec {
     /// engines that hold a lot of memory but reload in a couple of seconds.
     #[serde(default)]
     pub idle_ttl_s: Option<u64>,
+    /// Separate Python environment (`engines/envs/<env>`) for engines whose dependencies
+    /// conflict with the shared one. `kinokiln_worker` is put on its PYTHONPATH.
+    #[serde(default)]
+    pub env: Option<String>,
     /// `module.path:ClassName` loaded by the Python worker.
     #[serde(rename = "impl")]
     pub implementation: String,
@@ -222,6 +226,7 @@ pub(crate) mod tests {
             peak_memory_gb: 1.0,
             priority,
             idle_ttl_s: None,
+            env: None,
             implementation: "x:Y".into(),
             weights: vec![],
             defaults: Default::default(),

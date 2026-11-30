@@ -1,0 +1,22 @@
+id = "fake-audio"
+name = "Fake audio (tests)"
+family = "test"
+modality = "audio"
+tasks = ["tts", "music", "transcribe"]
+features = ["voice_presets", "voice_design", "voice_clone"]
+license = "MIT"
+commercial_ok = true
+peak_memory_gb = 0.1
+hidden = true
+impl = "kinokiln_worker.engines.fake_audio:FakeAudioEngine"
+notes = "Tones instead of speech or music, and a transcript that echoes the request. For tests."
+
+[defaults]
+voice = "ryan"
+duration_s = 12
+
+[limits]
+voices = ["ryan", "aiden"]
+max_chars = 4000
+min_duration_s = 2
+max_duration_s = 60

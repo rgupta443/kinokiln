@@ -1,21 +1,26 @@
 # Kinokiln
 
-A local generative media studio (images, characters and video now; audio next) that runs
-on this Mac's GPU, with Claude Code as the interface through the `kinokiln` MCP server.
+A local generative media studio (images, characters, video, speech, music and
+transcription; editing next) that runs on this Mac's GPU, with Claude Code as the
+interface through the `kinokiln` MCP server.
 
 ## Using Kinokiln from Claude Code
 
 - Tools are on the `kinokiln` MCP server: `image_generate`, `image_edit`, `image_transform`,
-  `video_generate`, `jobs_wait`, `jobs_list`, `jobs_cancel`, `assets_*`, `characters_list`,
-  `character_save`, `engines_list`, `presets_list`, `status`.
+  `video_generate`, `speech_generate`, `music_generate`, `audio_transcribe`, `jobs_wait`,
+  `jobs_list`, `jobs_cancel`, `assets_*`, `characters_list`, `character_save`,
+  `engines_list`, `presets_list`, `status`.
 - Characters (saved people, mascots or products) keep a subject consistent: pass
   `characters: ["<id>"]` to `image_generate` / `image_edit`. See the `kinokiln-characters`
   skill.
 - Video clips take minutes: `video_generate` usually returns a job id to follow with
   `jobs_wait`; the preview is a 4-frame contact sheet. See the `kinokiln-video` skill.
+- Audio previews are waveforms; Claude cannot hear. Check spoken words with
+  `audio_transcribe`. Characters can carry a saved voice for `speech_generate`. See the
+  `kinokiln-audio` skill.
 - Generation is queued and runs one job at a time. Calls wait up to `wait_s` (default 60 s);
   if a job is still running, call `jobs_wait` with the returned ids instead of resubmitting.
-- Pass images as asset ids (`a_...`) or absolute paths; paths are imported automatically.
+- Pass files as asset ids (`a_...`) or absolute paths; paths are imported automatically.
 - Check `commercial_ok` on results before suggesting them for commercial use.
 - The user watches results in the gallery at the `gallery` URL in every result.
 
@@ -28,9 +33,11 @@ on this Mac's GPU, with Claude Code as the interface through the `kinokiln` MCP 
   - `daemon/api.rs` + `daemon/gallery/` - HTTP API and the gallery page (embedded).
   - `mcp/server.rs` - MCP tool definitions; `mcp/render.rs` - result formatting.
   - `library.rs`, `media.rs`, `store.rs` - assets on disk, native image ops, SQLite.
-  - `video.rs` - ffprobe/ffmpeg: probing, frame grabs, contact sheets.
+  - `video.rs`, `audio.rs` - ffprobe/ffmpeg: probing, frame grabs, contact sheets, waveforms.
 - `engines/` - Python (uv, 3.12) model workers. `manifest/*.toml` declares each engine;
-  `src/kinokiln_worker/engines/*.py` implements it.
+  `src/kinokiln_worker/engines/*.py` implements it. Engines whose dependencies clash with
+  the shared environment get their own uv project in `engines/envs/<name>` (manifest
+  `env = "<name>"`; today only ACE-Step, which pins transformers 4.x).
 - `presets/<kind>/*.toml` - `style` presets (images) and `camera` moves (video).
 - Runtime data lives in `~/Kinokiln` (`KINOKILN_HOME`), never in the repo.
 
@@ -43,14 +50,19 @@ on this Mac's GPU, with Claude Code as the interface through the `kinokiln` MCP 
 2. Implement the class in `engines/src/kinokiln_worker/engines/` subclassing
    `kinokiln_worker.base.Engine`; call `ctx.progress(step, total, stage)` between steps
    (it raises `Cancelled` when the job is cancelled) and write outputs into `ctx.out_dir`.
-3. Add its Python dependencies to `engines/pyproject.toml` and run `uv lock`.
+3. Add its Python dependencies to `engines/pyproject.toml` and run `uv lock`. If they
+   conflict with the shared environment, create `engines/envs/<name>/pyproject.toml`
+   instead (dependencies only; `kinokiln_worker` is put on its `PYTHONPATH`) and set
+   `env = "<name>"` in the manifest.
+4. Download weights with `kinokiln_worker.download.pull_repos` into `~/Kinokiln/models/...`
+   in the engine's `pull` task, and load only from there.
 
 ## Commands
 
 ```bash
 cargo build --release                         # the MCP server runs target/release/kinokiln
 cargo test                                    # unit + end-to-end (real daemon, fake engine)
-cd engines && uv run pytest                   # worker protocol tests
+cd engines && uv run pytest                   # worker and engine tests (stub models)
 target/release/kinokiln doctor                  # check the installation
 target/release/kinokiln smoke                   # one image end to end via the fake engine
 target/release/kinokiln stop                    # stop the daemon (restarts on next tool call)

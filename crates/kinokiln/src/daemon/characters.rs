@@ -6,7 +6,8 @@ use serde_json::{Map, Value, json};
 use super::{ApiError, Shared};
 use crate::engines::EngineSpec;
 use crate::models::{
-    Character, CharacterLora, CharacterRef, CharacterSave, CharacterView, InputRef, NewCharacterRef,
+    Character, CharacterLora, CharacterRef, CharacterSave, CharacterView, CharacterVoice, InputRef,
+    NewCharacterRef,
 };
 use crate::util::now;
 
@@ -80,6 +81,7 @@ pub fn save(shared: &Shared, req: CharacterSave) -> Result<Option<Character>, Ap
                 description: String::new(),
                 refs: vec![],
                 lora: None,
+                voice: None,
                 tags: vec![],
                 notes: None,
                 created_at: t,
@@ -121,6 +123,9 @@ pub fn save(shared: &Shared, req: CharacterSave) -> Result<Option<Character>, Ap
     }
     if let Some(lora) = req.lora {
         c.lora = validate_lora(lora)?;
+    }
+    if let Some(voice) = req.voice {
+        c.voice = validate_voice(shared, voice)?;
     }
     if let Some(tags) = req.tags {
         c.tags = tags
@@ -203,6 +208,53 @@ fn validate_lora(l: CharacterLora) -> Result<Option<CharacterLora>, ApiError> {
     }))
 }
 
+/// Tidy a voice and resolve its sample; all-empty removes the voice.
+fn validate_voice(shared: &Shared, v: CharacterVoice) -> Result<Option<CharacterVoice>, ApiError> {
+    let clean = |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let mut v = CharacterVoice {
+        preset: clean(v.preset).map(|p| p.to_lowercase()),
+        description: clean(v.description),
+        sample: clean(v.sample),
+        sample_text: clean(v.sample_text),
+        delivery: clean(v.delivery),
+    };
+    let sources = [v.preset.is_some(), v.description.is_some(), v.sample.is_some()]
+        .iter()
+        .filter(|x| **x)
+        .count();
+    if sources == 0 {
+        if v.delivery.is_some() || v.sample_text.is_some() {
+            return Err(ApiError::bad(
+                "a voice needs one of preset, description or sample",
+            ));
+        }
+        return Ok(None);
+    }
+    if sources > 1 {
+        return Err(ApiError::bad(
+            "a voice is one of preset, description or sample, not several",
+        ));
+    }
+    if v.sample_text.is_some() && v.sample.is_none() {
+        return Err(ApiError::bad("sample_text goes with a voice sample"));
+    }
+    if let Some(sample) = &v.sample {
+        let id = shared
+            .library
+            .resolve(sample)
+            .map_err(|e| ApiError::bad(format!("voice sample: {e:#}")))?;
+        let asset = shared.store.get_asset(&id)?.expect("just resolved");
+        if !matches!(asset.kind.as_str(), "audio" | "video") {
+            return Err(ApiError::bad(format!(
+                "a voice sample must be audio or video; {id} is {}",
+                asset.kind
+            )));
+        }
+        v.sample = Some(id);
+    }
+    Ok(Some(v))
+}
+
 pub fn validate_id(id: &str) -> Result<(), ApiError> {
     let ok = !id.is_empty()
         && id.len() <= 40
@@ -254,7 +306,17 @@ pub fn load(shared: &Shared, ids: &[String]) -> Result<Vec<Character>, ApiError>
 }
 
 /// The engine feature a request with these characters needs, when no engine is named.
-pub fn needed_feature(chars: &[Character]) -> Option<&'static str> {
+pub fn needed_feature(chars: &[Character], task: &str) -> Option<&'static str> {
+    if task == "tts" {
+        let v = chars.first().and_then(|c| c.voice.as_ref())?;
+        return if v.sample.is_some() {
+            Some("voice_clone")
+        } else if v.description.is_some() {
+            Some("voice_design")
+        } else {
+            None
+        };
+    }
     if chars.iter().any(|c| !c.refs.is_empty()) {
         Some("reference_image")
     } else if chars.iter().any(|c| c.lora.is_some()) {
@@ -285,6 +347,9 @@ pub fn apply(
 ) -> Result<(), ApiError> {
     if chars.is_empty() {
         return Ok(());
+    }
+    if task == "tts" {
+        return apply_voice(chars, inputs, params);
     }
     if !matches!(task, "t2i" | "edit") {
         return Err(ApiError::bad(
@@ -426,6 +491,53 @@ pub fn apply(
     Ok(())
 }
 
+/// Speech with a character: use its saved voice unless the request picks a voice itself.
+fn apply_voice(
+    chars: &[Character],
+    inputs: &mut Vec<InputRef>,
+    params: &mut Map<String, Value>,
+) -> Result<(), ApiError> {
+    let [c] = chars else {
+        return Err(ApiError::bad("speech takes one character at a time"));
+    };
+    params.insert("characters".into(), json!([c.id]));
+    let has = |p: &Map<String, Value>, k: &str| {
+        p.get(k)
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+    };
+    let chose_voice = has(params, "voice")
+        || has(params, "voice_description")
+        || inputs.iter().any(|i| i.role == "voice");
+    if chose_voice {
+        return Ok(());
+    }
+    let v = c.voice.as_ref().ok_or_else(|| {
+        ApiError::bad(format!(
+            "character {} has no saved voice; set one with character_save (voice: preset, \
+             description or sample), or pass a voice with this request",
+            c.id
+        ))
+    })?;
+    if let Some(p) = &v.preset {
+        params.insert("voice".into(), json!(p));
+    } else if let Some(d) = &v.description {
+        params.insert("voice_description".into(), json!(d));
+    } else if let Some(s) = &v.sample {
+        inputs.push(InputRef {
+            asset_id: s.clone(),
+            role: "voice".into(),
+        });
+        if let Some(t) = &v.sample_text {
+            params.insert("voice_sample_text".into(), json!(t));
+        }
+    }
+    if let (Some(d), false) = (&v.delivery, has(params, "delivery")) {
+        params.insert("delivery".into(), json!(d));
+    }
+    Ok(())
+}
+
 fn image_list(nums: &[usize]) -> String {
     match nums {
         [one] => format!("image {one}"),
@@ -462,6 +574,7 @@ mod tests {
                 scale: Some(0.8),
                 trigger: Some("tok".into()),
             }),
+            voice: None,
             tags: vec![],
             notes: None,
             created_at: 0.0,

@@ -123,21 +123,37 @@ async fn stop(paths: &Paths, force: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Engines that need their own environment (`env` in the manifest), by name.
+fn separate_envs(paths: &Paths) -> Vec<String> {
+    let mut envs: Vec<String> = Registry::load(&paths.manifests_dir())
+        .map(|r| r.all().iter().filter_map(|s| s.env.clone()).collect())
+        .unwrap_or_default();
+    envs.sort();
+    envs.dedup();
+    envs
+}
+
 async fn setup(paths: &Paths) -> anyhow::Result<()> {
     let cfg = Config::load_or_init(&paths.config())?;
-    let status = tokio::process::Command::new(&cfg.uv)
-        .args(["sync", "--project"])
-        .arg(paths.engines_dir())
-        .status()
-        .await
-        .context("running uv (install it with `brew install uv`)")?;
-    if !status.success() {
-        bail!("uv sync failed");
+    let mut projects = vec![(None, paths.engines_dir())];
+    for env in separate_envs(paths) {
+        projects.push((Some(env.clone()), paths.env_project(Some(&env))));
     }
-    println!(
-        "Worker environment ready: {}",
-        paths.worker_python().display()
-    );
+    for (env, project) in projects {
+        let status = tokio::process::Command::new(&cfg.uv)
+            .args(["sync", "--project"])
+            .arg(&project)
+            .status()
+            .await
+            .context("running uv (install it with `brew install uv`)")?;
+        if !status.success() {
+            bail!("uv sync failed for {}", project.display());
+        }
+        println!(
+            "Worker environment ready: {}",
+            paths.env_python(env.as_deref()).display()
+        );
+    }
     Ok(())
 }
 
@@ -170,6 +186,18 @@ async fn doctor(paths: &Paths) -> anyhow::Result<()> {
             paths.worker_python().display()
         ),
     );
+    for env in separate_envs(paths) {
+        let py = paths.env_python(Some(&env));
+        println!(
+            "{} environment {env}: {}",
+            if py.exists() { "ok  " } else { "note" },
+            if py.exists() {
+                py.display().to_string()
+            } else {
+                "created when its engine is first installed (or run `kinokiln setup`)".into()
+            }
+        );
+    }
     let ffmpeg = std::process::Command::new("ffmpeg")
         .arg("-version")
         .output();

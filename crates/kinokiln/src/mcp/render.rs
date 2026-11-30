@@ -41,7 +41,62 @@ pub fn asset_summary(a: &Asset, base: &str) -> Value {
             json!("the image is a contact sheet: 4 frames across the clip, left to right then top to bottom"),
         );
     }
+    if a.kind == "audio" {
+        let o = v.as_object_mut().expect("object");
+        o.remove("width");
+        o.remove("height");
+        o.insert("duration_s".into(), json!(a.duration_s));
+        for k in ["sample_rate", "channels"] {
+            o.insert(k.into(), a.meta.get(k).cloned().unwrap_or(Value::Null));
+        }
+        // What the engine settled on (voice, tempo, key, length fitting) and the level.
+        for k in [
+            "mode",
+            "voice",
+            "language",
+            "bpm",
+            "key",
+            "time_signature",
+            "instrumental",
+            "fit",
+            "trimmed_end_silence_s",
+            "faded_out_s",
+            "loudness_lufs",
+            "true_peak_db",
+        ] {
+            if let Some(v) = a.meta.get(k).filter(|v| !v.is_null()) {
+                o.insert(k.into(), v.clone());
+            }
+        }
+        o.insert(
+            "preview".into(),
+            json!("the image is the waveform of the whole file, left to right"),
+        );
+    }
+    if let Some(t) = a.meta.get("transcript").and_then(|t| t.get("text")) {
+        v["transcript"] = t.clone();
+    }
     v
+}
+
+/// A transcription job's result: the text and timed segments, with per-word timings only
+/// when the request asked for them.
+fn transcript(result: &Value, words: bool) -> Value {
+    let mut r = result.clone();
+    if let Some(segs) = r.get_mut("segments").and_then(Value::as_array_mut) {
+        if !words {
+            for s in segs.iter_mut() {
+                if let Some(o) = s.as_object_mut() {
+                    o.remove("words");
+                }
+            }
+        }
+        if segs.len() > 300 {
+            segs.truncate(300);
+            r["segments_truncated"] = json!(true);
+        }
+    }
+    r
 }
 
 pub fn job_summary(j: &Job, base: &str) -> Value {
@@ -70,14 +125,21 @@ pub fn job_summary(j: &Job, base: &str) -> Value {
     if let Some(seed) = j.params.get("seed") {
         o.insert("seed".into(), seed.clone());
     }
+    if let Some(r) = &j.result {
+        let words = j.params.get("words").and_then(Value::as_bool).unwrap_or(false);
+        o.insert("transcript".into(), transcript(r, words));
+        if let Some(src) = j.inputs.iter().find(|i| i.role == "init") {
+            o.insert("source_asset_id".into(), json!(src.asset_id));
+        }
+    }
     v
 }
 
-/// Base64 JPEG previews for up to `MAX_PREVIEWS` image or video assets (a video's preview
-/// is its contact sheet; its thumb is the poster frame).
+/// Base64 JPEG previews for up to `MAX_PREVIEWS` assets (a video's preview is its contact
+/// sheet and its thumb the poster frame; audio's is a waveform).
 pub fn previews<'a>(assets: impl Iterator<Item = &'a Asset>, use_thumb: bool) -> Vec<ContentBlock> {
     assets
-        .filter(|a| a.kind == "image" || a.kind == "video")
+        .filter(|a| a.thumb.is_some() || a.preview.is_some())
         .filter_map(|a| {
             let path = if use_thumb {
                 a.thumb.as_ref()
@@ -149,7 +211,12 @@ pub fn character(d: &CharacterView, base: &str) -> Value {
         "notes": c.notes,
         "images": d.images,
         "images_url": format!("{base}/?tag=character:{}", c.id),
-        "use": format!("characters: [\"{}\"] in image_generate or image_edit", c.id),
+        "voice": c.voice,
+        "use": if c.voice.is_some() {
+            format!("characters: [\"{0}\"] in image_generate or image_edit; character: \"{0}\" in speech_generate", c.id)
+        } else {
+            format!("characters: [\"{}\"] in image_generate or image_edit", c.id)
+        },
     })
 }
 

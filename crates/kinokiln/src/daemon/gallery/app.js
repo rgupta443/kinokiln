@@ -41,7 +41,7 @@ const fmtDur = (s) => {
   return m ? `${m}:${String(Math.round(r)).padStart(2, "0")}` : `${r.toFixed(1)}s`;
 };
 
-const jobPrompt = (j) => j.params?.prompt_original || j.params?.prompt || j.params?.instruction_original || j.params?.instruction || j.kind;
+const jobPrompt = (j) => j.params?.prompt_original || j.params?.prompt || j.params?.instruction_original || j.params?.instruction || j.params?.text || j.kind;
 
 // ---- status ------------------------------------------------------------------------
 
@@ -181,6 +181,7 @@ function assetCard(a) {
     media,
     a.commercial_ok ? null : el("span", { class: "badge", title: "Licence does not allow commercial use" }, "NON-COMMERCIAL"),
     a.kind === "video" ? el("span", { class: "dur" }, `▶ ${fmtDur(a.duration_s)}`) : null,
+    a.kind === "audio" ? el("span", { class: "dur" }, `♪ ${fmtDur(a.duration_s)}`) : null,
     el("div", { class: "cap" }, a.title || a.prompt || a.id),
   );
 }
@@ -204,7 +205,9 @@ async function openAsset(id) {
   const stage = d.kind === "video"
     ? el("video", { src: `/files/${id}`, controls: true, autoplay: true, loop: true })
     : d.kind === "audio"
-      ? el("audio", { src: `/files/${id}`, controls: true })
+      ? el("div", { class: "audio-stage" },
+          el("img", { src: `/previews/${id}`, alt: "waveform" }),
+          el("audio", { src: `/files/${id}`, controls: true, autoplay: true }))
       : el("img", { src: `/files/${id}`, alt: d.prompt || id });
   $("#d-stage").replaceChildren(stage);
   $("#d-id").textContent = id;
@@ -213,6 +216,10 @@ async function openAsset(id) {
     ["Engine", d.engine || d.origin],
     ["Size", d.width ? `${d.width} × ${d.height}` : null],
     ["Duration", d.duration_s ? `${fmtDur(d.duration_s)}${d.meta?.fps ? ` at ${d.meta.fps} fps` : ""}${d.meta?.has_audio ? ", with audio" : ""}` : null],
+    ["Audio", d.kind === "audio" && d.meta?.sample_rate ? `${d.meta.sample_rate / 1000} kHz, ${d.meta.channels === 1 ? "mono" : d.meta.channels === 2 ? "stereo" : `${d.meta.channels} channels`}` : null],
+    ["Voice", d.job_params?.mode ? `${d.job_params.voice || d.job_params.voice_description || "cloned from a sample"} (${d.job_params.mode})` : null],
+    ["Music", d.kind === "audio" && d.job_params?.task === "music" ? [d.meta?.bpm || d.job_params?.bpm ? `${d.meta?.bpm || d.job_params.bpm} bpm` : null, d.meta?.key || d.job_params?.key || null, d.job_params?.instrumental ? "instrumental" : "with vocals"].filter(Boolean).join(", ") : null],
+    ["Transcript", d.meta?.transcript?.text || null],
     ["Seed", d.seed],
     ["Licence", `${d.license || "unknown"}${d.commercial_ok ? "" : " (non-commercial)"}`],
     ["Created", new Date(d.created_at * 1000).toLocaleString()],

@@ -8,6 +8,7 @@ dependencies = [
     "ltx-core-mlx",
     "ltx-pipelines-mlx",
     "mflux>=0.24.0",
+    "mlx-audio[tts]>=0.6.8",
     "pillow>=11",
     "rembg[cpu]>=2.0.88",
 ]

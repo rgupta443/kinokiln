@@ -300,7 +300,7 @@ impl Runner {
         }
         self.evict_for(spec).await;
         self.stage(job_id, 0.0, "starting worker");
-        if let Err(e) = self.ensure_env().await {
+        if let Err(e) = self.ensure_env(spec, job_id).await {
             return LoadOutcome::Failed(format!("{e:#}"));
         }
         let mut worker = match self.spawn(spec) {
@@ -381,23 +381,29 @@ impl Runner {
         }
     }
 
-    /// Create the Python environment on first use.
-    async fn ensure_env(&self) -> anyhow::Result<()> {
+    /// Create the engine's Python environment on first use.
+    async fn ensure_env(&self, spec: &EngineSpec, job_id: &str) -> anyhow::Result<()> {
         let paths = &self.shared.paths;
-        if paths.worker_python().exists() {
+        let env = spec.env.as_deref();
+        if paths.env_python(env).exists() {
             return Ok(());
         }
-        tracing::info!("creating the worker environment with uv sync");
+        let project = paths.env_project(env);
+        if !project.join("pyproject.toml").exists() {
+            bail!("engine {} names environment {:?}, but {} has no pyproject.toml", spec.id, env, project.display());
+        }
+        self.stage(job_id, 0.0, "installing the engine's Python environment");
+        tracing::info!(project = %project.display(), "creating a worker environment with uv sync");
         let out = Command::new(&self.shared.cfg.uv)
             .args(["sync", "--frozen", "--project"])
-            .arg(paths.engines_dir())
+            .arg(&project)
             .output()
             .await
             .context("running `uv sync` (is uv installed?)")?;
         if !out.status.success() {
             bail!(
                 "`uv sync` failed for {}:\n{}",
-                paths.engines_dir().display(),
+                project.display(),
                 String::from_utf8_lossy(&out.stderr)
             );
         }
@@ -406,7 +412,8 @@ impl Runner {
 
     fn spawn(&self, spec: &EngineSpec) -> anyhow::Result<Worker> {
         let paths = &self.shared.paths;
-        let mut cmd = Command::new(paths.worker_python());
+        let python = paths.env_python(spec.env.as_deref());
+        let mut cmd = Command::new(&python);
         cmd.args(["-m", "kinokiln_worker", "--engine", &spec.id, "--manifest"])
             .arg(&spec.manifest_path)
             .current_dir(paths.engines_dir())
@@ -419,6 +426,10 @@ impl Runner {
         if let crate::paths::HfToken::File(f) = crate::paths::HfToken::detect() {
             cmd.env("HF_TOKEN_PATH", f);
         }
+        if spec.env.is_some() {
+            // A separate environment does not install kinokiln_worker itself.
+            cmd.env("PYTHONPATH", paths.engines_dir().join("src"));
+        }
         let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -426,7 +437,7 @@ impl Runner {
             .process_group(0)
             .kill_on_drop(true)
             .spawn()
-            .with_context(|| format!("spawning {}", paths.worker_python().display()))?;
+            .with_context(|| format!("spawning {}", python.display()))?;
         let pid = child.id();
         let stdin = child.stdin.take().context("worker stdin")?;
         let stdout = child.stdout.take().context("worker stdout")?;
@@ -646,6 +657,9 @@ impl Runner {
             bail!("the engine returned no outputs");
         }
         let out_dir = self.shared.paths.job_tmp(&job.id).canonicalize()?;
+        if job.kind == "audio.transcribe" {
+            return self.save_transcript(job, &out_dir, &outputs[0]);
+        }
         for out in outputs {
             let path = std::path::PathBuf::from(&out.path).canonicalize()?;
             if !path.starts_with(&out_dir) {
@@ -660,6 +674,7 @@ impl Runner {
                 .params
                 .get("prompt")
                 .or_else(|| job.params.get("instruction"))
+                .or_else(|| job.params.get("text"))
                 .and_then(Value::as_str)
                 .map(str::to_string);
             let characters: Vec<String> = job
@@ -696,6 +711,44 @@ impl Runner {
                 },
             )?;
             self.shared.emit_asset(&asset);
+        }
+        Ok(())
+    }
+}
+
+impl Runner {
+    /// A transcript is data, not a file: it becomes the job's result and is remembered on
+    /// the transcribed asset (without per-word timings, which stay on the job).
+    fn save_transcript(
+        &self,
+        job: &Job,
+        out_dir: &std::path::Path,
+        out: &super::protocol::WorkerOutput,
+    ) -> anyhow::Result<()> {
+        let path = std::path::PathBuf::from(&out.path).canonicalize()?;
+        if !path.starts_with(out_dir) {
+            bail!("worker output {} is outside the job directory", out.path);
+        }
+        let mut result: Value = serde_json::from_slice(&std::fs::read(&path)?)
+            .context("reading the transcript")?;
+        if let (Some(obj), Some(meta)) = (result.as_object_mut(), out.meta.as_object()) {
+            for (k, v) in meta {
+                obj.entry(k.clone()).or_insert(v.clone());
+            }
+        }
+        self.shared.store.set_job_result(&job.id, &result)?;
+        if let Some(src) = job.inputs.iter().find(|i| i.role == "init") {
+            let mut brief = result.clone();
+            if let Some(segs) = brief.get_mut("segments").and_then(Value::as_array_mut) {
+                for s in segs {
+                    if let Some(o) = s.as_object_mut() {
+                        o.remove("words");
+                    }
+                }
+            }
+            self.shared
+                .store
+                .set_asset_meta(&src.asset_id, "transcript", &brief)?;
         }
         Ok(())
     }
