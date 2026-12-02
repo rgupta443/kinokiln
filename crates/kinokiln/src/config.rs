@@ -22,6 +22,10 @@ pub struct Config {
     pub cancel_grace_s: u64,
     /// `uv` executable used to set up the worker environment.
     pub uv: String,
+    /// Font file (.ttf, .otf or .ttc) for captions and titles in assembled videos.
+    /// Default: Avenir Next from macOS.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
 }
 
 impl Default for Config {
@@ -33,6 +37,7 @@ impl Default for Config {
             allow_noncommercial: false,
             cancel_grace_s: 3,
             uv: "uv".into(),
+            font: None,
         }
     }
 }

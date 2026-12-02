@@ -12,6 +12,7 @@ pub mod cli;
 pub mod client;
 pub mod config;
 pub mod daemon;
+pub mod edit;
 pub mod engines;
 pub mod library;
 pub mod mcp;

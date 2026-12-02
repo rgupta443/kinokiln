@@ -217,6 +217,22 @@ impl Runner {
             }
         }
         self.shared.emit_job(&job.id);
+        if job.kind == "video.assemble" {
+            self.publish(Some(&job.id));
+            let shared = self.shared.clone();
+            match super::assemble::run(&shared, job, &mut self.ctl).await {
+                super::assemble::Outcome::Done => {}
+                super::assemble::Outcome::Failed(msg) => self.fail(&job.id, &msg),
+                super::assemble::Outcome::Stopped(super::assemble::Stop::Cancelled) => {
+                    self.stopped(&job.id, Stop::Cancelled)
+                }
+                super::assemble::Outcome::Stopped(super::assemble::Stop::Shutdown) => {
+                    self.shutting_down = true;
+                    self.stopped(&job.id, Stop::Shutdown)
+                }
+            }
+            return;
+        }
         let engine_id = job.engine.clone().unwrap_or_default();
         let Some(spec) = self.shared.registry.get(&engine_id).cloned() else {
             self.fail(&job.id, &format!("unknown engine {engine_id:?}"));
@@ -390,7 +406,12 @@ impl Runner {
         }
         let project = paths.env_project(env);
         if !project.join("pyproject.toml").exists() {
-            bail!("engine {} names environment {:?}, but {} has no pyproject.toml", spec.id, env, project.display());
+            bail!(
+                "engine {} names environment {:?}, but {} has no pyproject.toml",
+                spec.id,
+                env,
+                project.display()
+            );
         }
         self.stage(job_id, 0.0, "installing the engine's Python environment");
         tracing::info!(project = %project.display(), "creating a worker environment with uv sync");
@@ -729,8 +750,8 @@ impl Runner {
         if !path.starts_with(out_dir) {
             bail!("worker output {} is outside the job directory", out.path);
         }
-        let mut result: Value = serde_json::from_slice(&std::fs::read(&path)?)
-            .context("reading the transcript")?;
+        let mut result: Value =
+            serde_json::from_slice(&std::fs::read(&path)?).context("reading the transcript")?;
         if let (Some(obj), Some(meta)) = (result.as_object_mut(), out.meta.as_object()) {
             for (k, v) in meta {
                 obj.entry(k.clone()).or_insert(v.clone());

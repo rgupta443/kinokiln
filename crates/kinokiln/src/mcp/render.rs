@@ -36,10 +36,23 @@ pub fn asset_summary(a: &Asset, base: &str) -> Value {
             "has_audio".into(),
             a.meta.get("has_audio").cloned().unwrap_or(Value::Null),
         );
-        o.insert(
-            "preview".into(),
-            json!("the image is a contact sheet: 4 frames across the clip, left to right then top to bottom"),
-        );
+        let note =
+            a.meta.get("preview").and_then(Value::as_str).unwrap_or(
+                "contact sheet: frames across the clip, left to right then top to bottom",
+            );
+        o.insert("preview".into(), json!(format!("the image is a {note}")));
+        // An assembled video: its timeline and anything worth checking.
+        for k in [
+            "loudness_lufs",
+            "true_peak_db",
+            "captions",
+            "warnings",
+            "timeline",
+        ] {
+            if let Some(v) = a.meta.get(k).filter(|v| !v.is_null()) {
+                o.insert(k.into(), v.clone());
+            }
+        }
     }
     if a.kind == "audio" {
         let o = v.as_object_mut().expect("object");
@@ -126,7 +139,11 @@ pub fn job_summary(j: &Job, base: &str) -> Value {
         o.insert("seed".into(), seed.clone());
     }
     if let Some(r) = &j.result {
-        let words = j.params.get("words").and_then(Value::as_bool).unwrap_or(false);
+        let words = j
+            .params
+            .get("words")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         o.insert("transcript".into(), transcript(r, words));
         if let Some(src) = j.inputs.iter().find(|i| i.role == "init") {
             o.insert("source_asset_id".into(), json!(src.asset_id));

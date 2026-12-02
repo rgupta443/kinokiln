@@ -41,7 +41,8 @@ const fmtDur = (s) => {
   return m ? `${m}:${String(Math.round(r)).padStart(2, "0")}` : `${r.toFixed(1)}s`;
 };
 
-const jobPrompt = (j) => j.params?.prompt_original || j.params?.prompt || j.params?.instruction_original || j.params?.instruction || j.params?.text || j.kind;
+const jobPrompt = (j) => j.params?.prompt_original || j.params?.prompt || j.params?.instruction_original || j.params?.instruction || j.params?.text || (j.kind === "video.assemble" ? assembleLabel(j.params) : j.kind);
+const assembleLabel = (p) => `${p?.title ? `${p.title}: ` : ""}edit of ${p?.timeline?.clips?.length ?? "?"} clips${p?.duration_s ? `, ${fmtDur(p.duration_s)}` : ""}`;
 
 // ---- status ------------------------------------------------------------------------
 
@@ -220,6 +221,13 @@ async function openAsset(id) {
     ["Voice", d.job_params?.mode ? `${d.job_params.voice || d.job_params.voice_description || "cloned from a sample"} (${d.job_params.mode})` : null],
     ["Music", d.kind === "audio" && d.job_params?.task === "music" ? [d.meta?.bpm || d.job_params?.bpm ? `${d.meta?.bpm || d.job_params.bpm} bpm` : null, d.meta?.key || d.job_params?.key || null, d.job_params?.instrumental ? "instrumental" : "with vocals"].filter(Boolean).join(", ") : null],
     ["Transcript", d.meta?.transcript?.text || null],
+    ["Edit", d.origin === "assembled" && d.meta?.timeline ? [
+      `${d.meta.timeline.clips.length} clips`,
+      ...d.meta.timeline.audio.map((a) => a.role),
+      d.meta.captions ? `${d.meta.captions.count} captions` : null,
+      d.meta.loudness_lufs != null ? `${d.meta.loudness_lufs} LUFS` : null,
+    ].filter(Boolean).join(", ") : null],
+    ["Warnings", d.meta?.warnings?.length ? d.meta.warnings.join(" ") : null],
     ["Seed", d.seed],
     ["Licence", `${d.license || "unknown"}${d.commercial_ok ? "" : " (non-commercial)"}`],
     ["Created", new Date(d.created_at * 1000).toLocaleString()],

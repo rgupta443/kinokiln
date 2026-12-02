@@ -329,6 +329,40 @@ impl Store {
         Ok(())
     }
 
+    /// The newest transcription job of an asset that is finished or still to come:
+    /// (job id, status, transcript if it succeeded). Failed attempts are skipped unless
+    /// there is nothing else.
+    pub fn transcript_of(
+        &self,
+        asset_id: &str,
+    ) -> anyhow::Result<Option<(String, JobStatus, Option<Value>)>> {
+        let conn = self.conn.lock().unwrap();
+        let pattern = format!("%\"{asset_id}\"%");
+        let mut stmt = conn.prepare(
+            "SELECT id, status, result FROM jobs \
+             WHERE kind = 'audio.transcribe' AND inputs LIKE ?1 \
+             ORDER BY CASE status WHEN 'succeeded' THEN 0 WHEN 'failed' THEN 2 \
+               WHEN 'cancelled' THEN 2 WHEN 'interrupted' THEN 2 ELSE 1 END, created_at DESC \
+             LIMIT 1",
+        )?;
+        let row = stmt
+            .query_row([pattern], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .optional()?;
+        Ok(row.map(|(id, status, result)| {
+            (
+                id,
+                JobStatus::parse(&status).unwrap_or(JobStatus::Failed),
+                result.and_then(|r| serde_json::from_str(&r).ok()),
+            )
+        }))
+    }
+
     pub fn finish_job(
         &self,
         id: &str,

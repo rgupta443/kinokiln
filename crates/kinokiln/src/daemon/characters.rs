@@ -218,10 +218,14 @@ fn validate_voice(shared: &Shared, v: CharacterVoice) -> Result<Option<Character
         sample_text: clean(v.sample_text),
         delivery: clean(v.delivery),
     };
-    let sources = [v.preset.is_some(), v.description.is_some(), v.sample.is_some()]
-        .iter()
-        .filter(|x| **x)
-        .count();
+    let sources = [
+        v.preset.is_some(),
+        v.description.is_some(),
+        v.sample.is_some(),
+    ]
+    .iter()
+    .filter(|x| **x)
+    .count();
     if sources == 0 {
         if v.delivery.is_some() || v.sample_text.is_some() {
             return Err(ApiError::bad(

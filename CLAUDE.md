@@ -1,13 +1,14 @@
 # Kinokiln
 
-A local generative media studio (images, characters, video, speech, music and
-transcription; editing next) that runs on this Mac's GPU, with Claude Code as the
+A local generative media studio (images, characters, video, speech, music,
+transcription and editing) that runs on this Mac's GPU, with Claude Code as the
 interface through the `kinokiln` MCP server.
 
 ## Using Kinokiln from Claude Code
 
 - Tools are on the `kinokiln` MCP server: `image_generate`, `image_edit`, `image_transform`,
-  `video_generate`, `speech_generate`, `music_generate`, `audio_transcribe`, `jobs_wait`,
+  `video_generate`, `speech_generate`, `music_generate`, `audio_transcribe`,
+  `video_assemble`, `jobs_wait`,
   `jobs_list`, `jobs_cancel`, `assets_*`, `characters_list`, `character_save`,
   `engines_list`, `presets_list`, `status`.
 - Characters (saved people, mascots or products) keep a subject consistent: pass
@@ -18,6 +19,9 @@ interface through the `kinokiln` MCP server.
 - Audio previews are waveforms; Claude cannot hear. Check spoken words with
   `audio_transcribe`. Characters can carry a saved voice for `speech_generate`. See the
   `kinokiln-audio` skill.
+- Finished videos (ads, reels, slideshows) come from `video_assemble`: a timeline of clips
+  plus voice-over, music, captions and titles, rendered by the daemon with ffmpeg in
+  seconds. Read the result's `warnings`. See the `kinokiln-edit` skill.
 - Generation is queued and runs one job at a time. Calls wait up to `wait_s` (default 60 s);
   if a job is still running, call `jobs_wait` with the returned ids instead of resubmitting.
 - Pass files as asset ids (`a_...`) or absolute paths; paths are imported automatically.
@@ -30,10 +34,15 @@ interface through the `kinokiln` MCP server.
   - `daemon/runner.rs` - queue, worker supervision, memory budget, cancel.
   - `daemon/submit.rs` - request -> job (engine choice, licence gating, params, seed).
   - `daemon/characters.rs` - saving characters; turning them into references + prompt text.
+  - `daemon/assemble.rs` - `video.assemble` jobs: validation, auto-transcription for
+    captions, rendering (no model worker).
   - `daemon/api.rs` + `daemon/gallery/` - HTTP API and the gallery page (embedded).
   - `mcp/server.rs` - MCP tool definitions; `mcp/render.rs` - result formatting.
   - `library.rs`, `media.rs`, `store.rs` - assets on disk, native image ops, SQLite.
   - `video.rs`, `audio.rs` - ffprobe/ffmpeg: probing, frame grabs, contact sheets, waveforms.
+  - `edit/` - assembly: timeline types (`timeline.rs`, the MCP schema), layout
+    (`plan.rs`), ffmpeg graphs (`ffmpeg.rs`), caption chunking, text drawing and the text
+    layer (`captions.rs`, `text.rs`, `overlay.rs`). Pure apart from ffmpeg, and unit tested.
 - `engines/` - Python (uv, 3.12) model workers. `manifest/*.toml` declares each engine;
   `src/kinokiln_worker/engines/*.py` implements it. Engines whose dependencies clash with
   the shared environment get their own uv project in `engines/envs/<name>` (manifest

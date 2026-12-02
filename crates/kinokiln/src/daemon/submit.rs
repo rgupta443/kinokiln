@@ -36,6 +36,8 @@ enum Plan {
     Light { op: String },
     /// Downloads an engine's weights on its worker.
     Pull,
+    /// Rendered by the daemon itself (ffmpeg), queued like any job.
+    Assemble,
 }
 
 pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
@@ -72,11 +74,17 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
             task: "transcribe".into(),
         },
         "engine.pull" => Plan::Pull,
+        "video.assemble" => Plan::Assemble,
         other => return Err(ApiError::bad(format!("unknown job kind {other:?}"))),
     };
     if !req.characters.is_empty() && !matches!(plan, Plan::Engine { .. }) {
         return Err(ApiError::bad(
             "characters apply to image generation, editing and speech only",
+        ));
+    }
+    if matches!(plan, Plan::Assemble) && !req.inputs.is_empty() {
+        return Err(ApiError::bad(
+            "video.assemble takes its assets in params.timeline, not inputs",
         ));
     }
 
@@ -96,7 +104,9 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
         return Err(ApiError::bad(format!("{} needs an input image", req.kind)));
     }
     if req.kind == "audio.transcribe" && !has_init {
-        return Err(ApiError::bad("audio.transcribe needs an audio or video file"));
+        return Err(ApiError::bad(
+            "audio.transcribe needs an audio or video file",
+        ));
     }
     check_input_kinds(shared, &req.kind, &inputs)?;
 
@@ -131,7 +141,12 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
                      image_generate (characters: [...]) and pass it as the video's start image",
                 ));
             }
-            if !req.characters.is_empty() && matches!(task.as_str(), "music" | "transcribe" | "upscale" | "remove_background") {
+            if !req.characters.is_empty()
+                && matches!(
+                    task.as_str(),
+                    "music" | "transcribe" | "upscale" | "remove_background"
+                )
+            {
                 return Err(ApiError::bad(format!(
                     "{} does not take characters",
                     req.kind
@@ -193,6 +208,12 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
             }
             job.params = json!({ "task": "pull", "download_gb": spec.download_gb() });
             job.engine = Some(spec.id.clone());
+            shared.store.insert_job(&job)?;
+            shared.wake();
+            shared.emit_job(&job.id);
+        }
+        Plan::Assemble => {
+            super::assemble::prepare(shared, &req, &mut job)?;
             shared.store.insert_job(&job)?;
             shared.wake();
             shared.emit_job(&job.id);
@@ -652,7 +673,11 @@ fn music_params(p: &mut Map<String, Value>, spec: &EngineSpec) -> Result<(), Api
         .to_string();
     // Instrumentals are cut to the exact length (with a fade); songs keep their own ending
     // so they do not stop mid-line, unless asked otherwise.
-    let default_fit = if lyrics.is_empty() { "exact" } else { "natural" };
+    let default_fit = if lyrics.is_empty() {
+        "exact"
+    } else {
+        "natural"
+    };
     let fit = p
         .get("fit")
         .and_then(Value::as_str)
@@ -862,12 +887,22 @@ mod tests {
             speech_params(&mut p, &req, &s, sample).map(|_| p)
         };
         let p = run(json!({"text": "Hello there."}), false).unwrap();
-        assert_eq!((p["mode"].as_str(), p["voice"].as_str()), (Some("preset"), Some("ryan")));
+        assert_eq!(
+            (p["mode"].as_str(), p["voice"].as_str()),
+            (Some("preset"), Some("ryan"))
+        );
         let p = run(json!({"text": "Hi", "voice": "Aiden"}), false).unwrap();
         assert_eq!(p["voice"], "aiden");
-        let p = run(json!({"text": "Hi", "voice_description": "a warm low voice"}), false).unwrap();
+        let p = run(
+            json!({"text": "Hi", "voice_description": "a warm low voice"}),
+            false,
+        )
+        .unwrap();
         assert_eq!(p["mode"], "design");
-        assert!(p.get("voice").is_none(), "the default preset voice is dropped");
+        assert!(
+            p.get("voice").is_none(),
+            "the default preset voice is dropped"
+        );
         let p = run(json!({"text": "Hi"}), true).unwrap();
         assert_eq!(p["mode"], "clone");
         assert!(run(json!({"text": "Hi", "voice": "nobody"}), false).is_err());
@@ -885,7 +920,10 @@ mod tests {
         assert_eq!(p["instrumental"], true);
         let mut p = params(json!({"lyrics": "[verse]\nla la", "bpm": 120}));
         music_params(&mut p, &s).unwrap();
-        assert_eq!((p["instrumental"].as_bool(), p["duration_s"].as_f64()), (Some(false), Some(30.0)));
+        assert_eq!(
+            (p["instrumental"].as_bool(), p["duration_s"].as_f64()),
+            (Some(false), Some(30.0))
+        );
         assert!(music_params(&mut params(json!({"duration_s": 5})), &s).is_err());
         assert!(music_params(&mut params(json!({"duration_s": 600})), &s).is_err());
         assert!(music_params(&mut params(json!({"bpm": 12})), &s).is_err());

@@ -1,8 +1,9 @@
 # Kinokiln
 
 A local generative media studio for Apple Silicon, driven by Claude Code. You ask Claude
-for images, video clips, voice-overs and music; Kinokiln runs the models on your Mac's GPU
-and keeps everything in a searchable library with a live gallery.
+for images, video clips, voice-overs and music, and finished edits made from them; Kinokiln
+runs the models on your Mac's GPU and keeps everything in a searchable library with a live
+gallery.
 
 ```
 Claude Code ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln serve (daemon) ──NDJSON──▶ Python model workers (MLX)
@@ -13,15 +14,17 @@ Claude Code ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln s
 ```
 
 - **Rust** (`crates/kinokiln`): the MCP server, daemon, scheduler, worker supervisor, asset
-  library, native image ops (SIMD resize, thumbnails, crop) and the gallery.
+  library, native image ops (SIMD resize, thumbnails, crop), video assembly (ffmpeg
+  graphs, caption and title drawing) and the gallery.
 - **Python** (`engines/`): one worker process per loaded model, so memory is returned to
   macOS when a model unloads and a crash only fails one job.
 
 ## Status
 
 Image generation, editing, upscaling, background removal (milestones 0 and 1),
-consistent characters (milestone 1.5), video clips with sound (milestone 2), and speech,
-music and transcription (milestone 3) work end to end. Editing clips together is next.
+consistent characters (milestone 1.5), video clips with sound (milestone 2), speech,
+music and transcription (milestone 3), and assembling finished videos work end to end.
+Lip-sync is next.
 
 **Characters.** Save a person, mascot or product once (name, appearance, reference images)
 and pass `characters: ["maya"]` when generating or editing. Kinokiln adds the references and a
@@ -33,6 +36,13 @@ sample) that `speech_generate` uses.
 **Audio.** Claude cannot hear, so audio results come with a waveform preview and a
 loudness measurement, and `audio_transcribe` (Whisper) lets it check what was actually
 said or sung, in generated speech or in a video clip's soundtrack.
+
+**Editing.** `video_assemble` puts clips, stills and colour cards together with cuts or
+transitions, and adds voice-over, music and sound effects. Every sound is levelled, music
+ducks under the voice, and the mix is set to -14 LUFS. It also burns in captions (Whisper
+word timings, the spoken word highlighted) and titles. It renders in the daemon with ffmpeg
+and VideoToolbox: a 14 s 1080x1920 video with five clips, voice, music, captions and titles
+takes about 4 s. Text is drawn in Rust with the macOS fonts, so any ffmpeg build works.
 
 | Engine | Task | Licence | Download | Measured on M4 Max (36 GB) |
 |---|---|---|---|---|
@@ -76,3 +86,4 @@ starts on the first tool call.
 | `idle_ttl_s` | 600 | Unload a model after this long unused |
 | `allow_noncommercial` | false | Enable engines whose licence forbids commercial use (outputs are labelled) |
 | `cancel_grace_s` | 3 | How long a cancelled job may take to stop before its worker is killed |
+| `font` | (Avenir Next) | Font file for captions and titles in assembled videos |

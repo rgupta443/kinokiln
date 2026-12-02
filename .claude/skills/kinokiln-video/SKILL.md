@@ -35,8 +35,9 @@ Write one flowing paragraph of about 3 to 6 sentences, in the order things happe
 6. Sound: ambience, effects, music mood, and any speech in quotes with who says it
    ("she says softly, \"we made it\""). Pass `audio: false` for a silent clip.
 
-Keep one continuous shot per clip; cuts belong in editing. Avoid on-screen text, which
-usually comes out garbled. Use plain, physical description rather than adjectives like "epic".
+Keep one continuous shot per clip; cuts belong in editing (`video_assemble`, see the
+`kinokiln-edit` skill). Avoid on-screen text, which usually comes out garbled: add titles and
+captions when assembling instead. Use plain, physical description rather than adjectives like "epic".
 
 ## Camera presets
 
@@ -50,7 +51,8 @@ per clip.
 - `aspect`: `9:16` reels/TikTok/stories, `16:9` YouTube/web, `1:1` or `4:5` feeds.
   Without it, an image-to-video clip keeps the start image's shape.
 - `duration_s`: default 5 (121 frames at 24 fps). It is snapped to the model's frame rule
-  (8n+1 frames) and capped near 8 s. Longer pieces come from several clips edited together.
+  (8n+1 frames) and capped near 8 s. Longer pieces come from several clips joined with
+  `video_assemble`.
 - Default size is 768 px on the long side.
 - Measured on this Mac for 5 s clips with sound: about 2.3 min at 768x448 (16:9) and
   about 3.4 min at 640x768 (4:5). Time grows with pixels x seconds. Other models are

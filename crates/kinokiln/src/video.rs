@@ -157,20 +157,50 @@ pub fn contact_sheet(frames: &[DynamicImage], cols: u32, cell_w: u32) -> anyhow:
     Ok(sheet)
 }
 
-/// Poster (a frame a third of the way in, where generated clips have settled) and a 2x2
-/// contact sheet across the clip.
-pub fn poster_and_sheet(path: &Path, info: &VideoInfo) -> anyhow::Result<(DynamicImage, RgbImage)> {
-    let times = sample_times(info.duration_s, 4);
+/// How many frames a contact sheet shows and in how many columns: 4 (2x2) for short
+/// clips, 6 (3x2) up to 30 s, then 9 (3x3) landscape or 8 (4x2) portrait.
+pub fn sheet_layout(info: &VideoInfo) -> (usize, u32) {
+    let portrait = info.height > info.width;
+    match info.duration_s {
+        d if d <= 10.0 => (4, 2),
+        d if d <= 30.0 => (6, 3),
+        _ if portrait => (8, 4),
+        _ => (9, 3),
+    }
+}
+
+/// Poster (a frame a third of the way in, where generated clips have settled), a contact
+/// sheet across the clip, and the times of its frames.
+pub fn poster_and_sheet(
+    path: &Path,
+    info: &VideoInfo,
+) -> anyhow::Result<(DynamicImage, RgbImage, Vec<f64>)> {
+    let (n, cols) = sheet_layout(info);
+    let times = sample_times(info.duration_s, n);
     let frames = times
         .iter()
         .map(|t| frame_at(path, *t))
         .collect::<anyhow::Result<Vec<_>>>()?;
     let poster = frame_at(path, info.duration_s / 3.0).unwrap_or_else(|_| frames[0].clone());
-    let landscape = info.width >= info.height;
-    // Keep the sheet inside the 768 px preview box either way.
-    let (cols, cell_w) = if landscape { (2, 382) } else { (2, 300) };
+    // Keep the sheet inside the 768 px preview box.
+    let gaps = (cols - 1) * 4;
+    let cell_w = match (cols, info.width >= info.height) {
+        (2, true) => 382,
+        (2, false) => 300,
+        _ => (768 - gaps) / cols,
+    };
     let sheet = contact_sheet(&frames, cols, cell_w)?;
-    Ok((poster, sheet))
+    Ok((poster, sheet, times))
+}
+
+/// How a contact sheet is read, for the text next to it.
+pub fn sheet_note(times: &[f64]) -> String {
+    let ts: Vec<String> = times.iter().map(|t| format!("{t:.1}")).collect();
+    format!(
+        "contact sheet: {} frames at {} s, left to right then top to bottom",
+        times.len(),
+        ts.join(", ")
+    )
 }
 
 #[cfg(test)]
@@ -198,6 +228,23 @@ mod tests {
         let i = parse_probe(&silent).unwrap();
         assert!(!i.has_audio && (i.fps - 29.97).abs() < 0.01 && i.duration_s == 1.5);
         assert!(parse_probe(&json!({"streams": []})).is_err());
+    }
+
+    #[test]
+    fn longer_clips_get_more_frames() {
+        let info = |w, h, d| VideoInfo {
+            width: w,
+            height: h,
+            duration_s: d,
+            fps: 30.0,
+            frames: None,
+            codec: String::new(),
+            has_audio: false,
+        };
+        assert_eq!(sheet_layout(&info(1920, 1080, 5.0)), (4, 2));
+        assert_eq!(sheet_layout(&info(1080, 1920, 20.0)), (6, 3));
+        assert_eq!(sheet_layout(&info(1080, 1920, 45.0)), (8, 4));
+        assert_eq!(sheet_layout(&info(1920, 1080, 45.0)), (9, 3));
     }
 
     #[test]
@@ -247,8 +294,10 @@ mod tests {
         assert_eq!((info.width, info.height), (320, 180));
         assert!((info.duration_s - 2.0).abs() < 0.1, "{info:?}");
         assert!(!info.has_audio);
-        let (poster, sheet) = poster_and_sheet(&clip, &info).unwrap();
+        let (poster, sheet, times) = poster_and_sheet(&clip, &info).unwrap();
         assert_eq!(poster.dimensions(), (320, 180));
+        assert_eq!(times.len(), 4);
+        assert!(sheet_note(&times).starts_with("contact sheet: 4 frames at 0.2, 0.8"));
         assert!(sheet.width() <= 768 && sheet.height() <= 768);
     }
 }

@@ -158,7 +158,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let wav = dir.path().join("tone.wav");
         let ok = Command::new(tool("ffmpeg"))
-            .args(["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1.5"])
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1.5",
+            ])
             .arg(&wav)
             .status();
         if !ok.is_ok_and(|s| s.success()) {

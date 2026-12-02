@@ -95,7 +95,7 @@ impl Library {
             duration_s = Some(info.duration_s);
             // A poster for the gallery grid, a contact sheet (frames across the clip) as the
             // preview, which is what Claude sees.
-            let (poster, sheet) = crate::video::poster_and_sheet(&dest, &info)?;
+            let (poster, sheet, times) = crate::video::poster_and_sheet(&dest, &info)?;
             let t = self.paths.thumbs().join(format!("{id}.jpg"));
             media::write_jpeg_fit(&poster, media::THUMB_MAX, 82, &t)?;
             let p = self.paths.previews().join(format!("{id}.jpg"));
@@ -107,7 +107,7 @@ impl Library {
                 "frames": info.frames,
                 "codec": info.codec,
                 "has_audio": info.has_audio,
-                "preview": "contact sheet: 4 frames across the clip, left to right then top to bottom",
+                "preview": crate::video::sheet_note(&times),
             }));
         }
 

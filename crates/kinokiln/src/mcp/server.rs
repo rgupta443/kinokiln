@@ -19,7 +19,8 @@ use crate::paths::Paths;
 
 const INSTRUCTIONS: &str = "\
 Kinokiln is a local generative media studio running on this Mac's GPU (Apple Silicon, MLX): \
-images, consistent characters, video clips, speech, music and transcription. \
+images, consistent characters, video clips, speech, music, transcription and assembling \
+finished videos (video_assemble: clips, voice-over, music, captions, titles). \
 Generation runs as queued jobs in a local daemon, one at a time. \
 Generate tools wait up to `wait_s` seconds (default 60) and return the finished assets with \
 small previews; if a job is still running they return its job id, and jobs_wait continues \
@@ -93,6 +94,17 @@ pub struct ImageEditArgs {
     pub steps: Option<u32>,
     pub params: Option<Map<String, Value>>,
     /// Seconds to wait for the result (default 60, max 600).
+    pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct VideoAssembleArgs {
+    /// What to put together: `clips` (videos, images or colour cards, in order) plus
+    /// optional `audio`, `captions` and `texts`.
+    pub timeline: crate::edit::Timeline,
+    /// A title for the finished video in the library.
+    pub title: Option<String>,
+    /// Seconds to wait for the render (default 60, max 600).
     pub wait_s: Option<u64>,
 }
 
@@ -276,6 +288,9 @@ pub struct AssetsGetArgs {
     pub asset_id: String,
     /// Include a preview image (default true).
     pub preview: Option<bool>,
+    /// For a video: show the frames at these times (seconds, up to 8) instead of the
+    /// contact sheet, e.g. to check a cut, a transition or a caption.
+    pub frames_at: Option<Vec<f64>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -803,6 +818,32 @@ impl KinokilnMcp {
     }
 
     #[tool(
+        description = "Assemble a finished video from a timeline: clips, images and colour \
+        cards in order with cuts or transitions, voice-over, music (levelled, and ducked under \
+        the voice automatically), sound effects, burned-in captions from the speech, and \
+        titles. Renders an MP4 on this Mac in seconds to a minute; returns it with a contact \
+        sheet, its loudness and any warnings (e.g. a voice-over longer than the picture)."
+    )]
+    async fn video_assemble(
+        &self,
+        Parameters(a): Parameters<VideoAssembleArgs>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> ToolResult {
+        let mut params = Map::new();
+        params.insert("timeline".into(), json!(a.timeline));
+        put(&mut params, "title", a.title);
+        let job = NewJob {
+            kind: "video.assemble".into(),
+            params,
+            ..Default::default()
+        };
+        let id = try_tool!(self.submit(&job).await);
+        self.wait_jobs(&[id], wait_of(a.wait_s), &meta, &peer, true)
+            .await
+    }
+
+    #[tool(
         description = "Transcribe speech in an audio file or a video's soundtrack: text, \
         language and timed segments. Use it to check generated speech or clips with dialogue, \
         since you cannot listen to audio."
@@ -982,7 +1023,31 @@ impl KinokilnMcp {
         );
         let detail: Option<AssetDetail> = serde_json::from_value(v.clone()).ok();
         let mut content = vec![rmcp::model::ContentBlock::text(render::pretty(&v))];
-        if a.preview.unwrap_or(true)
+        if let (Some(times), Some(d)) = (&a.frames_at, &detail) {
+            if d.asset.kind != "video" {
+                return Ok(render::error("frames_at works on videos only"));
+            }
+            let times: Vec<f64> = times.iter().take(8).copied().collect();
+            let path = std::path::PathBuf::from(&d.asset.path);
+            let duration = d.asset.duration_s.unwrap_or(0.0);
+            let fps = d.asset.meta.get("fps").and_then(Value::as_f64);
+            let grabbed =
+                tokio::task::spawn_blocking(move || frames_sheet(&path, &times, duration, fps))
+                    .await
+                    .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+            match grabbed {
+                Ok((jpeg, note)) => {
+                    content.push(rmcp::model::ContentBlock::text(note));
+                    content.push(rmcp::model::ContentBlock::image(
+                        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, jpeg),
+                        "image/jpeg",
+                    ));
+                }
+                Err(e) => content.push(rmcp::model::ContentBlock::text(format!(
+                    "could not grab frames: {e:#}"
+                ))),
+            }
+        } else if a.preview.unwrap_or(true)
             && let Some(d) = &detail
         {
             content.extend(render::previews(std::iter::once(&d.asset), false));
@@ -1132,6 +1197,54 @@ impl ServerHandler for KinokilnMcp {
             .with_server_info(Implementation::new("kinokiln", crate::VERSION))
             .with_instructions(INSTRUCTIONS)
     }
+}
+
+/// The frames on screen at the given times (snapped to the frame showing at each moment,
+/// and labelled with that frame's own time), side by side up to 4 a row, as a JPEG that
+/// fits the 768 px preview box.
+fn frames_sheet(
+    path: &std::path::Path,
+    times: &[f64],
+    duration: f64,
+    fps: Option<f64>,
+) -> anyhow::Result<(Vec<u8>, String)> {
+    let last = (duration - 0.05).max(0.0);
+    let times: Vec<f64> = times
+        .iter()
+        .map(|t| {
+            let t = t.clamp(0.0, last);
+            match fps.filter(|f| *f > 0.0) {
+                Some(f) => (t * f + 1e-6).floor() / f,
+                None => t,
+            }
+        })
+        .collect();
+    if times.is_empty() {
+        anyhow::bail!("no times given");
+    }
+    let frames = times
+        .iter()
+        // A hair before the frame's start, so the seek lands on that frame.
+        .map(|t| crate::video::frame_at(path, (t - 0.0005).max(0.0)))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let cols = times.len().min(4) as u32;
+    let cell_w = (768 - (cols - 1) * 4) / cols;
+    let sheet = crate::video::contact_sheet(&frames, cols, cell_w)?;
+    let img = crate::media::fit_within(&image::DynamicImage::ImageRgb8(sheet), 768)?;
+    let mut jpeg = Vec::new();
+    img.to_rgb8().write_to(
+        &mut std::io::Cursor::new(&mut jpeg),
+        image::ImageFormat::Jpeg,
+    )?;
+    let ts: Vec<String> = times.iter().map(|t| format!("{t:.3}")).collect();
+    Ok((
+        jpeg,
+        format!(
+            "frames on screen at {} s (each frame's own start time), left to right then top \
+             to bottom",
+            ts.join(", ")
+        ),
+    ))
 }
 
 fn truncate(s: &str, max: usize) -> String {

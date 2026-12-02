@@ -397,6 +397,7 @@ async fn mcp_tools_end_to_end() {
         "speech_generate",
         "music_generate",
         "audio_transcribe",
+        "video_assemble",
     ] {
         assert!(
             tools.contains(&name.to_string()),
@@ -946,11 +947,23 @@ async fn audio_end_to_end() {
     assert_eq!(t["status"], "succeeded", "{body}");
     assert_eq!(t["assets"].as_array().unwrap().len(), 0);
     assert_eq!(t["source_asset_id"], speech.as_str());
-    assert!(t["transcript"]["text"].as_str().unwrap().starts_with("word0"));
+    assert!(
+        t["transcript"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("word0")
+    );
     assert!(t["transcript"]["segments"][0]["words"].is_array());
-    let r = call("assets_get", json!({ "asset_id": speech, "preview": false })).await;
+    let r = call(
+        "assets_get",
+        json!({ "asset_id": speech, "preview": false }),
+    )
+    .await;
     let got = text_of(&r);
-    assert!(got.to_string().contains("word0"), "transcript on the asset: {got}");
+    assert!(
+        got.to_string().contains("word0"),
+        "transcript on the asset: {got}"
+    );
 
     // A designed voice, and a cloned one (from the speech we just made).
     let r = call(
@@ -958,7 +971,11 @@ async fn audio_end_to_end() {
         json!({ "text": "Designed.", "voice_description": "a deep calm voice", "engine": "fake-audio" }),
     )
     .await;
-    let j = job(&e.client, text_of(&r)["jobs"][0]["job_id"].as_str().unwrap()).await;
+    let j = job(
+        &e.client,
+        text_of(&r)["jobs"][0]["job_id"].as_str().unwrap(),
+    )
+    .await;
     assert_eq!(j["params"]["mode"], "design");
     let r = call(
         "speech_generate",
@@ -1016,16 +1033,39 @@ async fn audio_end_to_end() {
 
     // Clear errors.
     for (tool, a) in [
-        ("speech_generate", json!({ "text": "x", "voice": "nobody", "engine": "fake-audio" })),
-        ("speech_generate", json!({ "text": "x", "voice": "ryan", "voice_description": "y", "engine": "fake-audio" })),
-        ("speech_generate", json!({ "text": " ", "engine": "fake-audio" })),
-        ("music_generate", json!({ "prompt": "x", "duration_s": 600, "engine": "fake-audio" })),
-        ("audio_transcribe", json!({ "audio": "a_missing", "engine": "fake-audio" })),
+        (
+            "speech_generate",
+            json!({ "text": "x", "voice": "nobody", "engine": "fake-audio" }),
+        ),
+        (
+            "speech_generate",
+            json!({ "text": "x", "voice": "ryan", "voice_description": "y", "engine": "fake-audio" }),
+        ),
+        (
+            "speech_generate",
+            json!({ "text": " ", "engine": "fake-audio" }),
+        ),
+        (
+            "music_generate",
+            json!({ "prompt": "x", "duration_s": 600, "engine": "fake-audio" }),
+        ),
+        (
+            "audio_transcribe",
+            json!({ "audio": "a_missing", "engine": "fake-audio" }),
+        ),
         // An image is not something to transcribe.
-        ("speech_generate", json!({ "text": "x", "voice_sample": "/nonexistent.wav", "engine": "fake-audio" })),
+        (
+            "speech_generate",
+            json!({ "text": "x", "voice_sample": "/nonexistent.wav", "engine": "fake-audio" }),
+        ),
     ] {
         let r = call(tool, a.clone()).await;
-        assert_eq!(r.is_error, Some(true), "{tool} {a} should fail: {:?}", text_of(&r));
+        assert_eq!(
+            r.is_error,
+            Some(true),
+            "{tool} {a} should fail: {:?}",
+            text_of(&r)
+        );
     }
     let r = call(
         "image_generate",
@@ -1036,7 +1076,237 @@ async fn audio_end_to_end() {
         .as_str()
         .unwrap()
         .to_string();
-    let r = call("audio_transcribe", json!({ "audio": img, "engine": "fake-audio" })).await;
+    let r = call(
+        "audio_transcribe",
+        json!({ "audio": img, "engine": "fake-audio" }),
+    )
+    .await;
     assert_eq!(r.is_error, Some(true));
     assert!(format!("{:?}", r.content).contains("audio or video"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn assemble_end_to_end() {
+    let e = env().await;
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let server = KinokilnMcp::new(e.paths.clone(), false);
+    tokio::spawn(async move {
+        let running = server.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let client = ().serve(client_io).await.unwrap();
+    let call = |name: &'static str, a: Value| {
+        let client = &client;
+        async move {
+            client
+                .call_tool(CallToolRequestParams::new(name).with_arguments(args(a)))
+                .await
+                .unwrap()
+        }
+    };
+    let made = |r: CallToolResult| {
+        let body = text_of(&r);
+        assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+        body["jobs"][0]["assets"][0]["asset_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+
+    // Ingredients: a clip with sound, a still, a voice-over and music.
+    let clip = made(
+        call(
+            "video_generate",
+            json!({ "prompt": "a paper boat", "engine": "fake-video", "aspect": "16:9",
+                    "duration_s": 2.0, "audio": true }),
+        )
+        .await,
+    );
+    let still = made(
+        call(
+            "image_generate",
+            json!({ "prompt": "a lighthouse", "engine": "fake", "width": 320, "height": 192,
+                    "params": { "steps": 2, "step_delay": 0.0 } }),
+        )
+        .await,
+    );
+    let voice = made(
+        call(
+            "speech_generate",
+            json!({ "text": "One two three.", "voice": "ryan", "engine": "fake-audio" }),
+        )
+        .await,
+    );
+    let music = made(
+        call(
+            "music_generate",
+            json!({ "prompt": "lo-fi", "duration_s": 4, "engine": "fake-audio" }),
+        )
+        .await,
+    );
+
+    // Assemble: the voice-over is transcribed for the captions on the way.
+    let r = call(
+        "video_assemble",
+        json!({
+            "title": "Test edit",
+            "timeline": {
+                "aspect": "9:16", "resolution": 360, "fps": 24,
+                "clips": [
+                    { "asset": clip, "fit": "blur" },
+                    { "asset": still, "duration_s": 1.5, "transition": "dissolve" },
+                    { "color": "#203040", "duration_s": 1.0, "transition": "fade" }
+                ],
+                "audio": [ { "asset": voice, "start_s": 0.2 }, { "asset": music, "loop": true } ],
+                "captions": { "style": "bold" },
+                "texts": [ { "text": "HELLO", "position": "top", "end_s": 1.0 } ]
+            },
+            "wait_s": 120
+        }),
+    )
+    .await;
+    assert_ne!(r.is_error, Some(true), "{:?}", text_of(&r));
+    let body = text_of(&r);
+    let first = &body["jobs"][0];
+    assert_eq!(first["status"], "succeeded", "{body}");
+    let a = &first["assets"][0];
+    assert_eq!(a["kind"], "video");
+    assert_eq!(
+        (a["width"].as_u64(), a["height"].as_u64()),
+        (Some(360), Some(640))
+    );
+    // 2.04 s clip + 1.5 s still - 0.5 dissolve + 1 s card - 0.5 fade.
+    let d = a["duration_s"].as_f64().unwrap();
+    assert!((d - 3.54).abs() < 0.1, "{a}");
+    assert_eq!(a["has_audio"], true);
+    assert!(a["captions"]["count"].as_u64().unwrap() >= 1, "{a}");
+    assert!(a["timeline"]["clips"].as_array().unwrap().len() == 3);
+    let lufs = a["loudness_lufs"].as_f64().unwrap();
+    assert!(
+        (lufs + 14.0).abs() < 2.0,
+        "normalised to about -14 LUFS: {lufs}"
+    );
+    assert_eq!(images_of(&r), 1, "a contact sheet");
+    let out = a["asset_id"].as_str().unwrap().to_string();
+
+    let j = job(&e.client, first["job_id"].as_str().unwrap()).await;
+    assert_eq!(j["params"]["transcribe_jobs"].as_array().unwrap().len(), 1);
+    let tj = j["params"]["transcribe_jobs"][0].as_str().unwrap();
+    assert_eq!(job(&e.client, tj).await["status"], "succeeded");
+
+    let detail = e
+        .client
+        .get_value(&format!("/api/assets/{out}"))
+        .await
+        .unwrap();
+    assert_eq!(detail["title"], "Test edit");
+    let prompt = detail["prompt"].as_str().unwrap_or_default();
+    assert!(
+        prompt.starts_with("Edit of 3 clips, voice-over, music, captions"),
+        "{detail}"
+    );
+    let roles: Vec<String> = detail["parents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["role"].as_str().unwrap().to_string())
+        .collect();
+    for want in ["clip", "voice", "music"] {
+        assert!(roles.contains(&want.to_string()), "{roles:?}");
+    }
+
+    // Frames at chosen times, to check a cut.
+    let r = call(
+        "assets_get",
+        json!({ "asset_id": out, "frames_at": [0.5, 2.2, 3.4] }),
+    )
+    .await;
+    assert_eq!(images_of(&r), 1);
+    assert!(
+        r.content
+            .iter()
+            .filter_map(|c| c.as_text())
+            .any(|t| t.text.contains("frames on screen at 0.500, 2.167, 3.375 s")),
+        "{r:?}"
+    );
+
+    // A clip whose own speech plays under the voice-over is flagged.
+    let r = call(
+        "audio_transcribe",
+        json!({ "audio": clip, "engine": "fake-audio" }),
+    )
+    .await;
+    assert_eq!(text_of(&r)["jobs"][0]["status"], "succeeded");
+    let r = call(
+        "video_assemble",
+        json!({ "timeline": { "clips": [ { "asset": clip, "mute": true, "focus": "left" } ],
+                              "audio": [ { "asset": voice } ] } }),
+    )
+    .await;
+    let body = text_of(&r);
+    let w = body["jobs"][0]["assets"][0]["warnings"].to_string();
+    assert!(w.contains("someone speaks in it"), "{body}");
+
+    // A second edit of the same voice reuses its transcript.
+    let r = call(
+        "video_assemble",
+        json!({ "timeline": { "clips": [ { "asset": still, "duration_s": 0.5 } ],
+                              "audio": [ { "asset": voice } ], "captions": {} } }),
+    )
+    .await;
+    let body = text_of(&r);
+    assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+    let j = job(&e.client, body["jobs"][0]["job_id"].as_str().unwrap()).await;
+    assert_eq!(j["params"]["transcribe_jobs"].as_array().unwrap().len(), 0);
+    assert!(
+        j["params"]["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("past the end"),
+        "the voice is longer than the picture: {j}"
+    );
+
+    // Mistakes come back when submitted.
+    let err = |body: Value| {
+        let c = e.client.clone();
+        async move {
+            c.post_value("/api/jobs", &body)
+                .await
+                .unwrap_err()
+                .to_string()
+        }
+    };
+    let tl = |t: Value| json!({ "kind": "video.assemble", "params": { "timeline": t } });
+    assert!(
+        err(tl(json!({ "clips": [ { "asset": voice } ] })))
+            .await
+            .contains("put sound in `audio`")
+    );
+    assert!(
+        err(tl(json!({ "clips": [ { "asset": still, "start": 1 } ] })))
+            .await
+            .contains("unknown field")
+    );
+    assert!(
+        err(tl(
+            json!({ "clips": [ { "asset": still }, { "asset": still, "transition": "spin" } ] })
+        ))
+        .await
+        .contains("dissolve")
+    );
+    assert!(
+        err(tl(
+            json!({ "clips": [ { "asset": still } ], "captions": {} })
+        ))
+        .await
+        .contains("no speech to caption")
+    );
+    assert!(err(tl(json!({ "clips": [ { "asset": still } ], "texts": [ { "text": "x", "position": "left" } ] }))).await.contains("position"));
+    assert!(
+        err(tl(
+            json!({ "clips": [ { "asset": still, "focus": "somewhere" } ] })
+        ))
+        .await
+        .contains("focus")
+    );
 }

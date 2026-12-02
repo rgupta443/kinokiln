@@ -82,6 +82,8 @@ once, pick the take the user likes, and save that take as the character's voice
   choosing.
 - Background music for a voice-over should be an instrumental, and you should say it was
   made to sit under speech ("sparse, low-key, leaves room for a voice-over").
+- To put voice-over and music under clips, with levels, ducking and captions, use
+  `video_assemble` (see the `kinokiln-edit` skill). Do not try to balance levels by hand.
 
 ## Licences
 
