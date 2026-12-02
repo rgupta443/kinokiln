@@ -15,7 +15,8 @@ interface through the `kinokiln` MCP server.
   `characters: ["<id>"]` to `image_generate` / `image_edit`. See the `kinokiln-characters`
   skill.
 - Video clips take minutes: `video_generate` usually returns a job id to follow with
-  `jobs_wait`; the preview is a 4-frame contact sheet. See the `kinokiln-video` skill.
+  `jobs_wait`; the preview is a 4-frame contact sheet. With `soundtrack` (a voice line)
+  the person in the start image says it, lips in sync. See the `kinokiln-video` skill.
 - Audio previews are waveforms; Claude cannot hear. Check spoken words with
   `audio_transcribe`. Characters can carry a saved voice for `speech_generate`. See the
   `kinokiln-audio` skill.

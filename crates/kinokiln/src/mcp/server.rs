@@ -19,7 +19,8 @@ use crate::paths::Paths;
 
 const INSTRUCTIONS: &str = "\
 Kinokiln is a local generative media studio running on this Mac's GPU (Apple Silicon, MLX): \
-images, consistent characters, video clips, speech, music, transcription and assembling \
+images, consistent characters, video clips (including talking clips: a portrait plus a voice \
+line as `soundtrack`, lips in sync), speech, music, transcription and assembling \
 finished videos (video_assemble: clips, voice-over, music, captions, titles). \
 Generation runs as queued jobs in a local daemon, one at a time. \
 Generate tools wait up to `wait_s` seconds (default 60) and return the finished assets with \
@@ -114,7 +115,8 @@ pub struct VideoGenerateArgs {
     /// moves, lighting and mood. With a start image, describe the motion rather than
     /// re-describing the image.
     pub prompt: String,
-    /// Start frame to animate (asset id or absolute path). Omit for text-to-video.
+    /// Start frame to animate (asset id or absolute path). A video starts from its last
+    /// frame, to continue that shot. Omit for text-to-video.
     pub image: Option<String>,
     pub engine: Option<String>,
     /// Aspect ratio such as 16:9, 9:16, 1:1, 4:5. Default: the start image's shape, else 16:9.
@@ -130,6 +132,14 @@ pub struct VideoGenerateArgs {
     pub camera: Option<String>,
     /// Generate a synchronized soundtrack (engines with the audio feature).
     pub audio: Option<bool>,
+    /// Make the clip to this audio (asset id or path; audio, or a video's sound): a person
+    /// in the shot says the words with matching lips (a talking head from a portrait plus a
+    /// voice line), or moves to music. The clip takes the audio's length (up to about 8 s)
+    /// and keeps it as its sound. Use a dry voice; add music later in video_assemble.
+    pub soundtrack: Option<String>,
+    /// Where to start in the soundtrack, in seconds (default 0). To continue a longer
+    /// voice-over in the next clip, pass the previous result's `soundtrack_out_s`.
+    pub soundtrack_in_s: Option<f64>,
     pub seed: Option<i64>,
     pub steps: Option<u32>,
     pub negative_prompt: Option<String>,
@@ -701,7 +711,8 @@ impl KinokilnMcp {
     }
 
     #[tool(
-        description = "Generate a video clip from a text prompt, or animate a start image. \
+        description = "Generate a video clip from a text prompt, or animate a start image; \
+        with a soundtrack (a voice line), the person in the shot says it with matching lips. \
         Runs on the local GPU and takes minutes; returns the clip with a contact-sheet preview \
         (4 frames across the clip) or job ids to follow with jobs_wait."
     )]
@@ -720,18 +731,23 @@ impl KinokilnMcp {
         put(&mut params, "fps", a.fps);
         put(&mut params, "camera", a.camera);
         put(&mut params, "audio", a.audio);
+        put(&mut params, "soundtrack_in_s", a.soundtrack_in_s);
         put(&mut params, "seed", a.seed);
         put(&mut params, "steps", a.steps);
         put(&mut params, "negative_prompt", a.negative_prompt);
-        let inputs = a
-            .image
-            .map(|i| {
-                vec![NewInput {
-                    asset: i,
-                    role: "init".into(),
-                }]
-            })
-            .unwrap_or_default();
+        let mut inputs = Vec::new();
+        if let Some(i) = a.image {
+            inputs.push(NewInput {
+                asset: i,
+                role: "init".into(),
+            });
+        }
+        if let Some(s) = a.soundtrack {
+            inputs.push(NewInput {
+                asset: s,
+                role: "soundtrack".into(),
+            });
+        }
         let job = NewJob {
             kind: "video.generate".into(),
             engine: a.engine,

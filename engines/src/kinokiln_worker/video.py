@@ -24,6 +24,24 @@ def ffmpeg_path() -> str:
     raise RuntimeError("ffmpeg not found; install it with `brew install ffmpeg`")
 
 
+VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
+
+
+def start_frame(path: Path, out_dir: Path) -> Path:
+    """The image to start a clip from: an image as it is, or a video's last frame (to
+    continue that shot), written as a PNG into ``out_dir``."""
+    path = Path(path)
+    if path.suffix.lower() not in VIDEO_SUFFIXES:
+        return path
+    out = Path(out_dir) / f"{path.stem}-last.png"
+    # Decode the final half second and keep overwriting one file: the last frame wins.
+    subprocess.run([ffmpeg_path(), "-v", "error", "-y", "-sseof", "-0.5", "-i", str(path), "-an",
+                    "-update", "1", str(out)], check=True)
+    if not out.exists():
+        raise ValueError(f"could not read a frame from {path.name}")
+    return out
+
+
 class VideoWriter:
     def __init__(
         self,

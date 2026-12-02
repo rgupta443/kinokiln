@@ -38,7 +38,11 @@ class StubPipeline:
         self.cancel_at = cancel_at
         self.cancel_event = cancel_event
 
-    def generate_and_save(self, prompt, output_path, height, width, num_frames, **kw):
+    def generate_and_save(self, prompt, output_path, *, audio_path, height, width, num_frames, **kw):
+        """The audio-to-video entry point (a soundtrack)."""
+        return self.generate_plain(prompt, output_path, height, width, num_frames, audio_path=audio_path, **kw)
+
+    def generate_plain(self, prompt, output_path, height, width, num_frames, **kw):
         self.calls.append(dict(prompt=prompt, height=height, width=width, num_frames=num_frames,
                                audio=self.generate_audio, **kw))
         n = 0
@@ -91,6 +95,20 @@ def test_i2v_passes_the_start_image(tmp_path):
     assert eng.pipe.calls[0]["image"] == str(img)
     with pytest.raises(ValueError):
         eng.run("i2v", PARAMS, [], ctx)
+
+
+def test_soundtrack_makes_the_clip_to_the_audio(tmp_path):
+    eng, ctx, _, _ = make(tmp_path)
+    img, wav = tmp_path / "face.png", tmp_path / "line.wav"
+    img.write_bytes(b"x")
+    wav.write_bytes(b"x")
+    params = dict(PARAMS, frames=89, audio=False, soundtrack_in_s=2.5, soundtrack_out_s=6.208)
+    outs = eng.run("i2v", params, [Input(img, "init"), Input(wav, "soundtrack")], ctx)
+    call = eng.pipe.calls[0]
+    assert call["audio_path"] == str(wav) and call["audio_start_time"] == 2.5
+    assert call["image"] == str(img) and call["num_frames"] == 89
+    assert call["audio"] is True, "a soundtrack clip always keeps its sound"
+    assert outs[0].meta["soundtrack_in_s"] == 2.5 and outs[0].meta["soundtrack_out_s"] == 6.208
 
 
 def test_cancel_unwinds_mid_denoise(tmp_path):

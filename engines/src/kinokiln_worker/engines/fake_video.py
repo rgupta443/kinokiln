@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from kinokiln_worker.base import Engine, Input, Output, RunContext
 from kinokiln_worker.engines.fake import FakeEngine
-from kinokiln_worker.video import VideoWriter, write_wav
+from kinokiln_worker.video import VideoWriter, start_frame, write_wav
 
 
 class FakeVideoEngine(Engine):
@@ -36,12 +36,22 @@ class FakeVideoEngine(Engine):
             init = self.first_input(inputs, "init")
             if init is None:
                 raise ValueError("i2v needs a start image")
-            base = ImageOps.fit(ImageOps.exif_transpose(Image.open(init.path)).convert("RGB"), (width, height))
+            still = start_frame(init.path, ctx.out_dir)
+            base = ImageOps.fit(ImageOps.exif_transpose(Image.open(still)).convert("RGB"), (width, height))
         else:
             base = FakeEngine._pattern(width, height, seed)
 
         audio = None
-        if params.get("audio"):
+        soundtrack = self.first_input(inputs, "soundtrack")
+        if soundtrack is not None:
+            # Stand-in for a clip made to the audio: the stretch it covers, as its sound.
+            import subprocess
+
+            audio = ctx.output_path("soundtrack.wav")
+            start = float(params.get("soundtrack_in_s", 0.0))
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{frames / fps:.3f}",
+                            "-i", str(soundtrack.path), "-vn", "-ac", "1", "-ar", "48000", str(audio)], check=True)
+        elif params.get("audio"):
             import numpy as np
 
             sr = 48000
@@ -66,4 +76,8 @@ class FakeVideoEngine(Engine):
                 w.write(frame)
         if audio is not None:
             audio.unlink(missing_ok=True)
-        return [Output(out, {"seed": seed, "frames": frames, "fps": fps, "encoder": w.encoder})]
+        meta = {"seed": seed, "frames": frames, "fps": fps, "encoder": w.encoder}
+        if soundtrack is not None:
+            meta["soundtrack_in_s"] = params.get("soundtrack_in_s", 0.0)
+            meta["soundtrack_out_s"] = params.get("soundtrack_out_s")
+        return [Output(out, meta)]

@@ -78,6 +78,11 @@ times.
   early, unless you set `"loop": true`. Better: make the music the right length with
   `music_generate(duration_s=<video length>)`, as an instrumental "with room for a
   voice-over".
+- **Talking clips made in parts** (one line split across clips with `soundtrack_in_s`,
+  see `kinokiln-video`): mute each clip, cut them end to end, and add the whole line once
+  as a `voice` track at `start_s` 0 (or wherever the first clip starts), with `out_s` set
+  to the last clip's `soundtrack_out_s` (the silence after it is dropped). The clips cover
+  the line exactly, so lips and voice stay in sync.
 - **The voice-over sets the length.** Make it first, read its `duration_s`, and plan the
   clips to cover it plus about 1 s. A voice cut off at the end is reported in `warnings`.
 

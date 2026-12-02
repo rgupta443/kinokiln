@@ -3,7 +3,7 @@ name = "LTX-2.3 distilled (4-bit)"
 family = "ltx"
 modality = "video"
 tasks = ["t2v", "i2v"]
-features = ["audio"]
+features = ["audio", "soundtrack"]
 license = "LTX-2 Community License"
 license_url = "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2"
 # Chosen as the default video model with its conditional licence (see license_conditions).

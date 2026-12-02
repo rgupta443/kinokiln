@@ -2,6 +2,11 @@
 image-to-video with a synchronized soundtrack, using the distilled two-stage pipeline
 (half resolution, 2x latent upscale, full-resolution refine).
 
+With a ``soundtrack`` input the clip is made to that audio instead (the package's
+audio-to-video pipeline on the same distilled weights): the audio's latent is frozen in
+both stages, so a person in the shot says its words with matching lips, and the output
+carries the original waveform, trimmed to the clip.
+
 Weights (`pull`): only the files the distilled pipeline needs are fetched from the 4-bit
 pack (about 20.5 GB of its 60 GB) plus the 4-bit Gemma 3 12B text encoder (8.1 GB), into
 local folders under ``~/Kinokiln/models/ltx``. Loading from local folders means the
@@ -26,6 +31,7 @@ from typing import Any
 
 from kinokiln_worker.base import Engine, Input, LoadContext, Output, RunContext
 from kinokiln_worker.download import is_complete, models_dir, pull_repos
+from kinokiln_worker.video import start_frame
 
 
 class _Progress:
@@ -49,6 +55,25 @@ class _Progress:
             self.ctx.progress(lo + (hi - lo) * done, 1.0, f"{label} {step_idx + 1}/{num_steps}")
 
         return on_step
+
+
+def _pipeline_class():
+    """The distilled pipeline that also makes clips to a soundtrack.
+
+    The package's audio-to-video subclass shares the distilled weights and, with no
+    soundtrack set, generates exactly like its parent; its own ``generate_and_save`` takes
+    the audio, so ``generate_plain`` reaches the parent's text/image-to-video one. Imported
+    lazily: MLX and the pipelines load only in the worker that needs them.
+    """
+    from ltx_pipelines_mlx import DistilledPipeline
+    from ltx_pipelines_mlx.a2vid_distilled import A2VidDistilledPipeline
+
+    class Pipeline(A2VidDistilledPipeline):
+        def generate_plain(self, prompt, output_path, height, width, num_frames, **kwargs):
+            return DistilledPipeline.generate_and_save(self, prompt, output_path, height, width, num_frames,
+                                                       **kwargs)
+
+    return Pipeline
 
 
 class LtxVideoEngine(Engine):
@@ -75,9 +100,7 @@ class LtxVideoEngine(Engine):
     def _open(self) -> None:
         # Everything is local from here on; never let the pipeline download on its own.
         os.environ["HF_HUB_OFFLINE"] = "1"
-        from ltx_pipelines_mlx import DistilledPipeline
-
-        self.pipe = DistilledPipeline(
+        self.pipe = _pipeline_class()(
             str(self.model_dir),
             gemma_model_id=str(self.gemma_dir),
             low_memory=True,
@@ -109,12 +132,13 @@ class LtxVideoEngine(Engine):
             init = self.first_input(inputs, "init")
             if init is None:
                 raise ValueError("image-to-video needs a start image")
-            image = str(init.path)
+            image = str(start_frame(init.path, ctx.out_dir))
 
         width, height = int(params["width"]), int(params["height"])
         frames, fps = int(params["frames"]), float(params["fps"])
         seed = int(params["seed"])
-        audio = bool(params.get("audio", True))
+        soundtrack = self.first_input(inputs, "soundtrack")
+        audio = soundtrack is not None or bool(params.get("audio", True))
         pipe.generate_audio = audio
         pipe.stepwise = _Progress(ctx)
         ctx.progress(0.01, 1.0, "encoding prompt")
@@ -129,10 +153,18 @@ class LtxVideoEngine(Engine):
             kwargs["stage2_steps"] = int(params["stage2_steps"])
         started = time.monotonic()
         try:
-            pipe.generate_and_save(params["prompt"], str(out), height, width, frames, **kwargs)
+            if soundtrack is not None:
+                start = float(params.get("soundtrack_in_s", 0.0))
+                pipe.generate_and_save(params["prompt"], str(out), audio_path=str(soundtrack.path), height=height,
+                                       width=width, num_frames=frames, audio_start_time=start, **kwargs)
+            else:
+                pipe.generate_plain(params["prompt"], str(out), height, width, frames, **kwargs)
         finally:
             pipe.stepwise = None
         ctx.progress(0.99, 1.0, "saving")
         meta = {"seed": seed, "frames": frames, "fps": fps, "audio": audio,
                 "generate_s": round(time.monotonic() - started, 1)}
+        if soundtrack is not None:
+            meta["soundtrack_in_s"] = params.get("soundtrack_in_s", 0.0)
+            meta["soundtrack_out_s"] = params.get("soundtrack_out_s")
         return [Output(out, meta)]

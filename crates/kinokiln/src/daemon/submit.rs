@@ -154,12 +154,21 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
             }
             let chars = characters::load(shared, &req.characters)?;
             let wants_refs = job.inputs.iter().any(|i| i.role == "reference");
-            let feature = if wants_refs {
+            let soundtrack = job.inputs.iter().find(|i| i.role == "soundtrack").cloned();
+            let feature = if soundtrack.is_some() {
+                Some("soundtrack")
+            } else if wants_refs {
                 Some("reference_image")
             } else {
                 characters::needed_feature(&chars, &task)
             };
             let spec = pick_engine(shared, req.engine.as_deref(), Some(&task), feature, true)?;
+            if soundtrack.is_some() && !spec.has_feature("soundtrack") {
+                return Err(ApiError::bad(format!(
+                    "engine {} cannot make a clip to a soundtrack; pick one whose features include soundtrack",
+                    spec.id
+                )));
+            }
             if wants_refs && !spec.has_feature("reference_image") {
                 return Err(ApiError::bad(format!(
                     "engine {} does not take reference images; pick one whose features include reference_image",
@@ -167,6 +176,19 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
                 )));
             }
             let mut params = req.params.clone();
+            if let Some(s) = &soundtrack {
+                let asset = shared.store.get_asset(&s.asset_id)?;
+                let len = asset.as_ref().and_then(|a| a.duration_s).ok_or_else(|| {
+                    ApiError::bad(format!("soundtrack {} has no known length", s.asset_id))
+                })?;
+                params.insert("_soundtrack_s".into(), json!(len));
+                // Where the speech pauses, so a clip that cannot hold all of it ends between
+                // words rather than in one.
+                if let Some(a) = asset {
+                    let pauses = crate::audio::pauses(std::path::Path::new(&a.path), -35.0, 0.12);
+                    params.insert("_soundtrack_pauses".into(), json!(pauses));
+                }
+            }
             characters::apply(spec, &task, &chars, &mut job.inputs, &mut params)?;
             if let Some(max) = spec.limit_u32("max_input_images") {
                 let n = job
@@ -392,7 +414,10 @@ fn resolve_params(
         let (w, h) = video_size_for(&p, spec, init_dims)?;
         p.insert("width".into(), json!(w));
         p.insert("height".into(), json!(h));
-        let (frames, fps) = frames_for(&p, spec)?;
+        let (frames, fps) = match p.get("_soundtrack_s").and_then(Value::as_f64) {
+            Some(len) => soundtrack_frames(&mut p, req, spec, len)?,
+            None => frames_for(&p, spec)?,
+        };
         p.insert("frames".into(), json!(frames));
         p.insert("fps".into(), json!(fps));
         p.insert(
@@ -401,6 +426,8 @@ fn resolve_params(
         );
     }
     p.remove("aspect");
+    p.remove("_soundtrack_s");
+    p.remove("_soundtrack_pauses");
 
     if p.get("seed").and_then(Value::as_i64).is_none() {
         p.insert("seed".into(), json!(random_seed()));
@@ -550,6 +577,103 @@ fn frames_for(p: &Map<String, Value>, spec: &EngineSpec) -> Result<(u32, f64), A
     Ok((n, fps))
 }
 
+/// Frames for a clip made to a soundtrack: it starts at `soundtrack_in_s` and covers the
+/// rest of the audio (or `duration_s`, if asked), snapped *down* so the audio always lasts
+/// the whole clip, and capped at the engine's longest clip. Records where the clip ends in
+/// the audio (`soundtrack_out_s`) and, when audio is left over, how to continue.
+fn soundtrack_frames(
+    p: &mut Map<String, Value>,
+    req: &Map<String, Value>,
+    spec: &EngineSpec,
+    len: f64,
+) -> Result<(u32, f64), ApiError> {
+    let fps = p.get("fps").and_then(Value::as_f64).unwrap_or(24.0);
+    if !(1.0..=60.0).contains(&fps) {
+        return Err(ApiError::bad("fps must be between 1 and 60"));
+    }
+    let start = p
+        .get("soundtrack_in_s")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    if start < 0.0 || start >= len {
+        return Err(ApiError::bad(format!(
+            "soundtrack_in_s {start} is outside the soundtrack (0-{len:.2} s)"
+        )));
+    }
+    let avail = len - start;
+    let asked = req
+        .get("frames")
+        .and_then(Value::as_f64)
+        .map(|f| f / fps)
+        .or_else(|| req.get("duration_s").and_then(Value::as_f64));
+    if let Some(d) = asked {
+        if d <= 0.0 {
+            return Err(ApiError::bad("duration_s must be positive"));
+        }
+        if d > avail + 0.01 {
+            return Err(ApiError::bad(format!(
+                "duration_s {d} is longer than the soundtrack from {start} s ({avail:.2} s left)"
+            )));
+        }
+    }
+    let wanted = asked.unwrap_or(avail).min(avail);
+    let m = spec.limit_u32("frame_multiple").unwrap_or(1).max(1) as f64;
+    let off = spec.limit_u32("frame_offset").unwrap_or(0) as f64;
+    let max = spec.limit_u32("max_frames").unwrap_or(257) as f64;
+    let snap = |f: f64| ((f - off) / m).floor().max(0.0) * m + off;
+    let mut n = snap((wanted * fps + 1e-6).min(max));
+    let pauses: Vec<(f64, f64)> = p
+        .get("_soundtrack_pauses")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    // Too long for one clip: end inside the last pause that fits (in its second half, so
+    // clips stay long), not mid-word.
+    if asked.is_none() && avail * fps > max {
+        let best = pauses
+            .iter()
+            .rev()
+            .filter_map(|&(ps, pe)| {
+                let k = snap(((pe - start) * fps + 1e-6).min(max));
+                let end = start + k / fps;
+                (end >= ps + 0.04 && k >= max / 2.0).then_some(k)
+            })
+            .next();
+        if let Some(k) = best {
+            n = k;
+        }
+    }
+    if n < m + off || n < 2.0 {
+        return Err(ApiError::bad(format!(
+            "the soundtrack from {start} s is too short for a clip ({avail:.2} s; at least {:.2} s)",
+            (m + off) / fps
+        )));
+    }
+    let end = start + n / fps;
+    let round = |v: f64| (v * 1000.0).round() / 1000.0;
+    p.insert("soundtrack_in_s".into(), json!(round(start)));
+    p.insert("soundtrack_out_s".into(), json!(round(end)));
+    // Worth another clip only if what is left is long enough for one and not just the
+    // silence at the end of the file.
+    let shortest = (m + off).max(2.0) / fps;
+    let silent_tail = pauses
+        .iter()
+        .any(|&(ps, pe)| ps <= end + 0.05 && pe >= len - 0.05);
+    if asked.is_none() && len - end >= shortest && !silent_tail {
+        p.insert(
+            "soundtrack_note".into(),
+            json!(format!(
+                "The soundtrack is {len:.2} s; this clip covers {start:.2}-{end:.2} s of it (the \
+                 longest clip is {:.1} s). Make the next clip with soundtrack_in_s={} and join them \
+                 with video_assemble: the clips muted, cut end to end, with the whole soundtrack \
+                 as one voice track.",
+                max / fps,
+                round(end)
+            )),
+        );
+    }
+    Ok((n as u32, fps))
+}
+
 /// The kinds of file each job kind takes as input.
 fn check_input_kinds(shared: &Shared, kind: &str, inputs: &[InputRef]) -> Result<(), ApiError> {
     for i in inputs {
@@ -560,6 +684,9 @@ fn check_input_kinds(shared: &Shared, kind: &str, inputs: &[InputRef]) -> Result
             ("audio.transcribe", _) => &["audio", "video"],
             ("audio.speech", "voice") => &["audio", "video"],
             ("audio.speech" | "audio.music", _) => &[],
+            ("video.generate", "soundtrack") => &["audio", "video"],
+            // A video continues from its last frame.
+            ("video.generate", "init") => &["image", "video"],
             ("engine.pull", _) => &[],
             _ => &["image"],
         };
@@ -843,6 +970,58 @@ mod tests {
         );
         assert!(video_size_for(&params(json!({"aspect": "16:0"})), &s, None).is_err());
         assert!(video_size_for(&params(json!({"width": 2000, "height": 500})), &s, None).is_err());
+    }
+
+    #[test]
+    fn soundtrack_clips_cover_the_audio_and_break_at_pauses() {
+        let s = video_spec();
+        let run = |p: Value, req: Value, len: f64| {
+            let mut p = params(p);
+            let r = soundtrack_frames(&mut p, &params(req), &s, len);
+            r.map(|(n, _)| (n, p))
+        };
+        // A short line: the whole of it, snapped down so the audio outlasts the clip.
+        let (n, p) = run(json!({}), json!({}), 3.84).unwrap();
+        assert_eq!(n, 89);
+        assert_eq!(p["soundtrack_out_s"], json!(3.708));
+        assert!(p.get("soundtrack_note").is_none());
+        // Too long for one clip (257 frames = 10.7 s): ends in the last pause that fits.
+        let pauses = json!([[3.0, 3.3], [7.9, 8.3], [10.2, 10.4], [12.0, 12.5]]);
+        let (n, p) = run(json!({ "_soundtrack_pauses": pauses }), json!({}), 15.0).unwrap();
+        assert_eq!(n, 249);
+        assert_eq!(p["soundtrack_out_s"], json!(10.375));
+        assert!(
+            p["soundtrack_note"]
+                .as_str()
+                .unwrap()
+                .contains("soundtrack_in_s=10.375")
+        );
+        // No pause in reach: the longest clip.
+        let (n, _) = run(
+            json!({ "_soundtrack_pauses": [[1.0, 1.2]] }),
+            json!({}),
+            15.0,
+        )
+        .unwrap();
+        assert_eq!(n, 257);
+        // Continuing: the rest fits, so no note.
+        let (n, p) = run(json!({ "soundtrack_in_s": 10.375 }), json!({}), 15.0).unwrap();
+        assert_eq!((n, p.get("soundtrack_note")), (105, None));
+        // What is left is only the silence at the end, or too short for a clip: no note.
+        let (n, p) = run(
+            json!({ "_soundtrack_pauses": [[10.5, 11.2]] }),
+            json!({}),
+            11.2,
+        )
+        .unwrap();
+        assert_eq!((n, p.get("soundtrack_note")), (257, None));
+        let (_, p) = run(json!({}), json!({}), 10.95).unwrap();
+        assert!(p.get("soundtrack_note").is_none());
+        // A shorter clip on request, but never longer than the audio.
+        let (n, _) = run(json!({}), json!({ "duration_s": 2.0 }), 15.0).unwrap();
+        assert_eq!(n, 41);
+        assert!(run(json!({}), json!({ "duration_s": 5.0 }), 3.0).is_err());
+        assert!(run(json!({ "soundtrack_in_s": 3.0 }), json!({}), 3.2).is_err());
     }
 
     #[test]

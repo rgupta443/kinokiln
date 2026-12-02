@@ -1083,6 +1083,124 @@ async fn audio_end_to_end() {
     .await;
     assert_eq!(r.is_error, Some(true));
     assert!(format!("{:?}", r.content).contains("audio or video"));
+
+    // A clip made to a soundtrack: the still speaks the line. The clip covers the audio
+    // (snapped down to the engine's 8n+1 frames) and keeps it as its sound.
+    let speech_len = e
+        .client
+        .get_value(&format!("/api/assets/{speech}"))
+        .await
+        .unwrap()["duration_s"]
+        .as_f64()
+        .unwrap();
+    let r = call(
+        "video_generate",
+        json!({ "prompt": "she talks to the camera", "image": img, "soundtrack": speech,
+                "engine": "fake-video" }),
+    )
+    .await;
+    let body = text_of(&r);
+    let first = &body["jobs"][0];
+    assert_eq!(first["status"], "succeeded", "{body}");
+    let v = &first["assets"][0];
+    assert_eq!(v["has_audio"], true, "{v}");
+    let frames = ((speech_len * 24.0 - 1.0) / 8.0).floor() * 8.0 + 1.0;
+    assert!(
+        (v["duration_s"].as_f64().unwrap() - frames / 24.0).abs() < 0.05,
+        "{v} vs {speech_len}"
+    );
+    assert_eq!(first["soundtrack_in_s"], 0.0);
+    assert!((first["soundtrack_out_s"].as_f64().unwrap() - frames / 24.0).abs() < 0.002);
+    assert!(
+        first.get("soundtrack_note").is_none(),
+        "the whole line fits: {first}"
+    );
+    let d = e
+        .client
+        .get_value(&format!("/api/assets/{}", v["asset_id"].as_str().unwrap()))
+        .await
+        .unwrap();
+    let roles: Vec<&str> = d["parents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["role"].as_str().unwrap())
+        .collect();
+    assert!(
+        roles.contains(&"init") && roles.contains(&"soundtrack"),
+        "{roles:?}"
+    );
+
+    // Audio longer than the longest clip: the clip covers the start, and the result says
+    // where to continue.
+    let r = call(
+        "music_generate",
+        json!({ "prompt": "a long tone", "engine": "fake-audio", "duration_s": 14.0 }),
+    )
+    .await;
+    let long = text_of(&r)["jobs"][0]["assets"][0]["asset_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = call(
+        "video_generate",
+        json!({ "prompt": "dancing", "soundtrack": long, "soundtrack_in_s": 1.5,
+                "engine": "fake-video", "aspect": "16:9" }),
+    )
+    .await;
+    let body = text_of(&r);
+    let first = &body["jobs"][0];
+    assert_eq!(first["status"], "succeeded", "{body}");
+    assert_eq!(first["soundtrack_in_s"], 1.5);
+    let out = first["soundtrack_out_s"].as_f64().unwrap();
+    assert!((out - (1.5 + 257.0 / 24.0)).abs() < 0.002, "{first}");
+    assert!(
+        first["soundtrack_note"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("soundtrack_in_s={out}")),
+        "{first}"
+    );
+
+    // The next clip continues the shot (from the first clip's last frame) and the audio.
+    let first_clip = first["assets"][0]["asset_id"].as_str().unwrap().to_string();
+    let r = call(
+        "video_generate",
+        json!({ "prompt": "dancing", "image": first_clip, "soundtrack": long,
+                "soundtrack_in_s": out, "engine": "fake-video" }),
+    )
+    .await;
+    let body = text_of(&r);
+    let next = &body["jobs"][0];
+    assert_eq!(next["status"], "succeeded", "{body}");
+    assert!(next.get("soundtrack_note").is_none(), "{next}");
+    assert_eq!(next["assets"][0]["width"], first["assets"][0]["width"]);
+
+    // Mistakes are explained.
+    for (a, want) in [
+        (
+            json!({ "prompt": "x", "soundtrack": speech, "soundtrack_in_s": 99.0 }),
+            "outside the soundtrack",
+        ),
+        (
+            json!({ "prompt": "x", "soundtrack": speech, "duration_s": 60.0 }),
+            "longer than the soundtrack",
+        ),
+        (
+            json!({ "prompt": "x", "soundtrack": img }),
+            "audio or video as soundtrack",
+        ),
+    ] {
+        let mut a = a;
+        a["engine"] = json!("fake-video");
+        let r = call("video_generate", a.clone()).await;
+        assert_eq!(r.is_error, Some(true), "{a} should fail");
+        assert!(
+            format!("{:?}", r.content).contains(want),
+            "{a}: {:?}",
+            r.content
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

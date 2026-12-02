@@ -1,6 +1,6 @@
 ---
 name: kinokiln-video
-description: Make short video clips locally with Kinokiln (LTX-2.3 on this Mac): text-to-video, animating a still or a character, camera moves, synchronized sound. Use when the user asks for a video, clip, shot, animation, reel/TikTok/ad footage, b-roll, or to animate or "bring to life" an image or character.
+description: Make short video clips locally with Kinokiln (LTX-2.3 on this Mac): text-to-video, animating a still or a character, camera moves, synchronized sound, and talking clips where a person says a given voice line with matching lips. Use when the user asks for a video, clip, shot, animation, reel/TikTok/ad footage, b-roll, a talking head, a presenter or spokesperson video, UGC with someone speaking to camera, lip-sync, or to animate, "bring to life" or make an image or character talk.
 ---
 
 # Making video with Kinokiln
@@ -22,6 +22,53 @@ the clip itself; the user can, in the gallery.
 - **Characters:** video does not take `characters` directly. Make a still with
   `image_generate(characters=[...])` (see `kinokiln-characters`), then animate that still.
 - Text to video (no `image`) is fine for quick ideas, b-roll and atmosphere.
+
+## Talking clips (lip-sync)
+
+`video_generate(image=<portrait>, soundtrack=<voice line>, prompt=...)` makes the person
+in the still say the line, with lips, jaw, blinks and head movement matched to it. The
+clip takes the line's length and keeps the audio exactly as it was (it is not
+regenerated). Without `image`, the prompt describes who is speaking.
+
+1. Make the still: a clear, front-facing or three-quarter shot with the face large in
+   frame and the mouth visible (no hand, mic or hair over it). For a character, use
+   `image_generate(characters=[...])`.
+2. Make the line with `speech_generate` (a character's saved voice, or a designed one)
+   and check it with `audio_transcribe`. Use the dry voice: no music under it. Music goes
+   in later, with `video_assemble`.
+3. Call `video_generate(image=..., soundtrack=..., prompt=...)`. The prompt describes the
+   delivery and the shot, not the words, and asks for the mouth to move: "She speaks to
+   the camera, explaining a tip to a friend. Her lips and jaw move clearly with every
+   word, and she smiles between sentences. Small natural head movements and blinks.
+   Static camera, soft daylight." Do not ask for a constant expression ("smiling",
+   "grinning"): the face holds it and the lips stop following the words, worst when the
+   portrait already has a wide smile. Keep the camera still or slow; a talking head
+   rarely needs a move.
+4. Check the sync. You cannot hear the clip, so check the words that close the lips:
+   `audio_transcribe(soundtrack, words=true)`, pick words with m, b or p ("my", "brew",
+   "people"), and look at those moments with `assets_get(clip, frames_at=[...])`. The lips
+   should be closed or just parting there, and open on open vowels ("hi", "I").
+
+**Longer lines.** A clip holds about 8 s. For a longer line the result has
+`soundtrack_note` and `soundtrack_out_s`: the clip ends in a pause in the speech, and the
+next clip carries on from there.
+- Make the next clip with `soundtrack_in_s=<soundtrack_out_s>` and `image=<the previous
+  clip>`. A video passed as `image` starts from its last frame, so the shot continues.
+- Join the clips with `video_assemble`: each clip `"mute": true`, cut end to end, and the
+  whole line once as a `voice` track at `start_s` 0 with `out_s` = the last clip's
+  `soundtrack_out_s`. This keeps the voice seamless and levelled, and lets you add
+  captions and music.
+- When the rest of the line is only trailing silence, there is no `soundtrack_note`: the
+  clip already covers everything said.
+
+Timing at 640x768: an 8 s talking clip takes about 5-6 minutes (19 GB peak), a 3 s one
+about 2 minutes. A 10 s line in two clips is about 7 minutes, and joining them a few
+seconds.
+
+A video passed as `image` also continues an ordinary shot: the new clip starts where the
+old one ended.
+
+Dubbing an existing video (new words on a person already filmed) is not supported yet.
 
 ## Writing the prompt
 

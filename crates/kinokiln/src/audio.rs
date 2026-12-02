@@ -89,6 +89,44 @@ fn parse_loudness(log: &str) -> Option<(f64, f64)> {
     lufs.is_finite().then_some((lufs, peak))
 }
 
+/// Pauses in the file: `(start, end)` in seconds of every stretch quieter than `noise_db`
+/// for at least `min_s`. Empty if ffmpeg cannot read it.
+pub fn pauses(path: &Path, noise_db: f64, min_s: f64) -> Vec<(f64, f64)> {
+    let Ok(out) = Command::new(tool("ffmpeg"))
+        .args(["-hide_banner", "-nostats", "-i"])
+        .arg(path)
+        .args([
+            "-af",
+            &format!("silencedetect=n={noise_db}dB:d={min_s}"),
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+    else {
+        return vec![];
+    };
+    parse_pauses(&String::from_utf8_lossy(&out.stderr))
+}
+
+fn parse_pauses(log: &str) -> Vec<(f64, f64)> {
+    let after = |line: &str, key: &str| -> Option<f64> {
+        let rest = &line[line.find(key)? + key.len()..];
+        rest.split_whitespace().next()?.parse().ok()
+    };
+    let mut out = vec![];
+    let mut start = None;
+    for line in log.lines() {
+        if let Some(s) = after(line, "silence_start: ") {
+            start = Some(s.max(0.0));
+        } else if let (Some(s), Some(e)) = (start, after(line, "silence_end: ")) {
+            out.push((s, e));
+            start = None;
+        }
+    }
+    out
+}
+
 /// Background and wave colours of waveform pictures.
 const BG: Rgba<u8> = Rgba([24, 27, 36, 255]);
 const WAVE: &str = "0x7aa2f7";
@@ -126,6 +164,17 @@ pub fn waveform(path: &Path, width: u32, height: u32) -> anyhow::Result<DynamicI
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pauses_from_silencedetect() {
+        let log = "[silencedetect @ 0x1] silence_start: -0.002\n\
+                   [silencedetect @ 0x1] silence_end: 0.21 | silence_duration: 0.21\n\
+                   size=N/A time=00:00:03.00\n\
+                   [silencedetect @ 0x1] silence_start: 2.5\n\
+                   [silencedetect @ 0x1] silence_end: 2.9 | silence_duration: 0.4\n\
+                   [silencedetect @ 0x1] silence_start: 3.8\n";
+        assert_eq!(parse_pauses(log), vec![(0.0, 0.21), (2.5, 2.9)]);
+    }
     use serde_json::json;
 
     #[test]

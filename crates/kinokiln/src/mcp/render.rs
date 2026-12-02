@@ -138,6 +138,12 @@ pub fn job_summary(j: &Job, base: &str) -> Value {
     if let Some(seed) = j.params.get("seed") {
         o.insert("seed".into(), seed.clone());
     }
+    // A clip made to a soundtrack: which stretch of the audio it covers, and how to go on.
+    for k in ["soundtrack_in_s", "soundtrack_out_s", "soundtrack_note"] {
+        if let Some(v) = j.params.get(k) {
+            o.insert(k.into(), v.clone());
+        }
+    }
     if let Some(r) = &j.result {
         let words = j
             .params
