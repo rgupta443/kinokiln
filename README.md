@@ -24,8 +24,7 @@ Claude Code ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln s
 Image generation, editing, upscaling, background removal (milestones 0 and 1),
 consistent characters (milestone 1.5), video clips with sound (milestone 2), speech,
 music and transcription (milestone 3), assembling finished videos, and talking clips
-(a portrait says a voice line, lips in sync) work end to end. Dubbing existing video is
-next.
+(a portrait says a voice line, lips in sync) and dubbing existing video work end to end.
 
 **Characters.** Save a person, mascot or product once (name, appearance, reference images)
 and pass `characters: ["maya"]` when generating or editing. Kinokiln adds the references and a
@@ -45,6 +44,12 @@ the original audio. A clip holds about 8 s; a longer line is split at a pause, a
 clip continues from the previous clip's last frame (a video passed as `image`). A 10 s line
 in two clips takes about 7 minutes at 640x768.
 
+**Dubbing.** `video_lipsync(video, audio)` makes someone in an existing video say new
+audio. MuseTalk 1.5 repaints the mouth and jaw in each frame from the speech; Apple's
+Vision framework finds the face (on device, no extra model), and the new mouth is blended
+back inside a feathered jaw mask, so the rest of the frame is untouched. About 10 frames a
+second at up to 1080p.
+
 **Editing.** `video_assemble` puts clips, stills and colour cards together with cuts or
 transitions, and adds voice-over, music and sound effects. Every sound is levelled, music
 ducks under the voice, and the mix is set to -14 LUFS. It also burns in captions (Whisper
@@ -61,6 +66,7 @@ takes about 4 s. Text is drawn in Rust with the macOS fonts, so any ffmpeg build
 | `ltx-2-3` (4-bit, distilled) | text/image to video with sound | LTX-2 Community (free under US$10M revenue) | 28.6 GB | 5 s clip: ~135 s at 768x448, ~204 s at 640x768; 8 s talking clip at 640x768: ~5-6 min; 17-19 GB peak |
 | `qwen3-tts` (1.7B, 8-bit) | speech: 9 preset voices, designed voices, cloning | Apache-2.0 | 9.3 GB | 10 s of speech in 1.5-4.3 s (12 s first load), 4.2-4.7 GB peak |
 | `ace-step-1-5` (turbo) | music: instrumentals and songs with lyrics | MIT | 10.1 GB | 30 s of music in 15-30 s (20 s first load), 16-18 GB peak |
+| `musetalk` (1.5, fp16) | lip-sync existing video to new audio | MIT | 1.9 GB | ~10 frames/s (9 s of 640x768 in 27 s, 3.8 s of 1080x1296 in 13 s), 6.6 GB peak |
 | `whisper-turbo` (large-v3-turbo) | transcription with word timings | MIT | 1.6 GB | 5 s clip in 0.7 s, 2.5 GB peak |
 
 Models load from their saved 8-bit copies in about 2 s. bf16 is slower here (9.8 s per

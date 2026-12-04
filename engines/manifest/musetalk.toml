@@ -1,0 +1,28 @@
+id = "musetalk"
+name = "MuseTalk 1.5 (fp16)"
+family = "musetalk"
+modality = "video"
+tasks = ["lipsync"]
+features = []
+license = "MIT"
+license_url = "https://github.com/TMElyralab/MuseTalk/blob/main/LICENSE"
+commercial_ok = true
+license_conditions = "Only dub people who agreed to it; disclose AI-altered speech where it is published."
+# Measured on the M4 Max: 6.5-7.1 GB peak at 640x768; about 10 frames a second.
+peak_memory_gb = 8.0
+priority = 10
+impl = "kinokiln_worker.engines.musetalk_lipsync:MuseTalkEngine"
+notes = "Lip-sync: makes the person in an existing video say new audio by repainting the mouth and jaw in every frame (face found with Apple Vision). One clearly visible face, mostly toward the camera."
+
+[[weights]]
+repo = "mlx-community/MuseTalk-1.5-fp16"
+size_gb = 1.88
+
+[musetalk]
+repo = "mlx-community/MuseTalk-1.5-fp16"
+
+[defaults]
+
+[limits]
+max_seconds = 120
+max_long_side = 1920

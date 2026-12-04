@@ -20,7 +20,8 @@ use crate::paths::Paths;
 const INSTRUCTIONS: &str = "\
 Kinokiln is a local generative media studio running on this Mac's GPU (Apple Silicon, MLX): \
 images, consistent characters, video clips (including talking clips: a portrait plus a voice \
-line as `soundtrack`, lips in sync), speech, music, transcription and assembling \
+line as `soundtrack`, lips in sync), lip-syncing existing video to new audio \
+(video_lipsync), speech, music, transcription and assembling \
 finished videos (video_assemble: clips, voice-over, music, captions, titles). \
 Generation runs as queued jobs in a local daemon, one at a time. \
 Generate tools wait up to `wait_s` seconds (default 60) and return the finished assets with \
@@ -216,6 +217,23 @@ pub struct AudioTranscribeArgs {
     pub engine: Option<String>,
     /// Include per-word timings in the result (default false; always stored on the job).
     pub words: Option<bool>,
+    /// Seconds to wait (default 60, max 600).
+    pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct VideoLipsyncArgs {
+    /// The video of the person who should speak (asset id or absolute path): one clearly
+    /// visible face, mostly toward the camera.
+    pub video: String,
+    /// What they should say (asset id or path; audio, or a video's sound). A dry voice
+    /// works best; add music afterwards in video_assemble.
+    pub audio: String,
+    /// Where to start in the audio, in seconds (default 0).
+    pub audio_in_s: Option<f64>,
+    /// Where to stop in the audio, in seconds (default its end). The result is this long.
+    pub audio_out_s: Option<f64>,
+    pub engine: Option<String>,
     /// Seconds to wait (default 60, max 600).
     pub wait_s: Option<u64>,
 }
@@ -885,6 +903,43 @@ impl KinokilnMcp {
         };
         let id = try_tool!(self.submit(&job).await);
         self.wait_jobs(&[id], wait_of(a.wait_s), &meta, &peer, false)
+            .await
+    }
+
+    #[tool(
+        description = "Make the person in an existing video say new audio (dubbing, a new \
+        line, a translation): the mouth and jaw are repainted in every frame to match the \
+        speech, and the audio becomes the clip's sound; everything else stays. The result is \
+        as long as the audio (a shorter video plays forward then back). About 10 frames a \
+        second, so a 10 s clip takes under a minute."
+    )]
+    async fn video_lipsync(
+        &self,
+        Parameters(a): Parameters<VideoLipsyncArgs>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> ToolResult {
+        let mut params = Map::new();
+        put(&mut params, "audio_in_s", a.audio_in_s);
+        put(&mut params, "audio_out_s", a.audio_out_s);
+        let job = NewJob {
+            kind: "video.lipsync".into(),
+            engine: a.engine,
+            params,
+            inputs: vec![
+                NewInput {
+                    asset: a.video,
+                    role: "init".into(),
+                },
+                NewInput {
+                    asset: a.audio,
+                    role: "soundtrack".into(),
+                },
+            ],
+            ..Default::default()
+        };
+        let id = try_tool!(self.submit(&job).await);
+        self.wait_jobs(&[id], wait_of(a.wait_s), &meta, &peer, true)
             .await
     }
 

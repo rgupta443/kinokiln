@@ -73,6 +73,9 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
         "audio.transcribe" => Plan::Engine {
             task: "transcribe".into(),
         },
+        "video.lipsync" => Plan::Engine {
+            task: "lipsync".into(),
+        },
         "engine.pull" => Plan::Pull,
         "video.assemble" => Plan::Assemble,
         other => return Err(ApiError::bad(format!("unknown job kind {other:?}"))),
@@ -106,6 +109,11 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
     if req.kind == "audio.transcribe" && !has_init {
         return Err(ApiError::bad(
             "audio.transcribe needs an audio or video file",
+        ));
+    }
+    if req.kind == "video.lipsync" && !(has_init && inputs.iter().any(|i| i.role == "soundtrack")) {
+        return Err(ApiError::bad(
+            "video.lipsync needs a video (init) and the audio to say (soundtrack)",
         ));
     }
     check_input_kinds(shared, &req.kind, &inputs)?;
@@ -144,7 +152,7 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
             if !req.characters.is_empty()
                 && matches!(
                     task.as_str(),
-                    "music" | "transcribe" | "upscale" | "remove_background"
+                    "music" | "transcribe" | "upscale" | "remove_background" | "lipsync"
                 )
             {
                 return Err(ApiError::bad(format!(
@@ -154,7 +162,13 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
             }
             let chars = characters::load(shared, &req.characters)?;
             let wants_refs = job.inputs.iter().any(|i| i.role == "reference");
-            let soundtrack = job.inputs.iter().find(|i| i.role == "soundtrack").cloned();
+            // A clip made to a soundtrack (lip-sync takes its audio the same way, but needs
+            // no engine feature for it).
+            let soundtrack = job
+                .inputs
+                .iter()
+                .find(|i| i.role == "soundtrack" && task != "lipsync")
+                .cloned();
             let feature = if soundtrack.is_some() {
                 Some("soundtrack")
             } else if wants_refs {
@@ -188,6 +202,9 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
                     let pauses = crate::audio::pauses(std::path::Path::new(&a.path), -35.0, 0.12);
                     params.insert("_soundtrack_pauses".into(), json!(pauses));
                 }
+            }
+            if task == "lipsync" {
+                lipsync_inputs(shared, &job.inputs, &mut params)?;
             }
             characters::apply(spec, &task, &chars, &mut job.inputs, &mut params)?;
             if let Some(max) = spec.limit_u32("max_input_images") {
@@ -404,6 +421,9 @@ fn resolve_params(
     }
     if task == "music" {
         music_params(&mut p, spec)?;
+    }
+    if task == "lipsync" {
+        lipsync_params(&mut p, spec, init_dims)?;
     }
     if task == "t2i" {
         let (w, h) = size_for(&p, spec)?;
@@ -674,6 +694,122 @@ fn soundtrack_frames(
     Ok((n as u32, fps))
 }
 
+/// What lip-sync needs to know about its inputs at submit time: the video's length and
+/// frame rate, and the audio's length.
+fn lipsync_inputs(
+    shared: &Shared,
+    inputs: &[InputRef],
+    params: &mut Map<String, Value>,
+) -> Result<(), ApiError> {
+    for (role, key) in [("init", "_video_s"), ("soundtrack", "_audio_s")] {
+        let Some(i) = inputs.iter().find(|i| i.role == role) else {
+            continue;
+        };
+        let asset = shared
+            .store
+            .get_asset(&i.asset_id)?
+            .ok_or_else(|| ApiError::bad(format!("unknown asset {}", i.asset_id)))?;
+        let len = asset
+            .duration_s
+            .ok_or_else(|| ApiError::bad(format!("{} has no known length", i.asset_id)))?;
+        params.insert(key.into(), json!(len));
+        if role == "init"
+            && let Some(fps) = asset.meta.get("fps").and_then(Value::as_f64)
+        {
+            params.insert("_video_fps".into(), json!(fps));
+        }
+    }
+    Ok(())
+}
+
+/// Lip-sync: the stretch of audio to say (`audio_in_s`-`audio_out_s`), the output's frame
+/// rate, frame count and size (the video's, capped), and a note when the lengths differ.
+fn lipsync_params(
+    p: &mut Map<String, Value>,
+    spec: &EngineSpec,
+    dims: Option<(u32, u32)>,
+) -> Result<(), ApiError> {
+    let num = |p: &mut Map<String, Value>, k: &str| p.remove(k).and_then(|v| v.as_f64());
+    let video_s =
+        num(p, "_video_s").ok_or_else(|| ApiError::bad("the video has no known length"))?;
+    let video_fps = num(p, "_video_fps").unwrap_or(25.0);
+    let audio_s =
+        num(p, "_audio_s").ok_or_else(|| ApiError::bad("the audio has no known length"))?;
+    let (w0, h0) = dims.ok_or_else(|| ApiError::bad("the video has no known size"))?;
+    let fps = p
+        .get("fps")
+        .and_then(Value::as_f64)
+        .unwrap_or_else(|| video_fps.clamp(1.0, 60.0));
+    if !(1.0..=60.0).contains(&fps) {
+        return Err(ApiError::bad("fps must be between 1 and 60"));
+    }
+    let start = p.get("audio_in_s").and_then(Value::as_f64).unwrap_or(0.0);
+    let end = p
+        .get("audio_out_s")
+        .and_then(Value::as_f64)
+        .unwrap_or(audio_s);
+    if start < 0.0 || start >= audio_s {
+        return Err(ApiError::bad(format!(
+            "audio_in_s {start} is outside the audio (0-{audio_s:.2} s)"
+        )));
+    }
+    if end > audio_s + 0.01 {
+        return Err(ApiError::bad(format!(
+            "audio_out_s {end} is past the end of the audio ({audio_s:.2} s)"
+        )));
+    }
+    let len = end.min(audio_s) - start;
+    if len < 0.2 {
+        return Err(ApiError::bad(
+            "audio_out_s must be at least 0.2 s after audio_in_s",
+        ));
+    }
+    let max = spec.limit_u32("max_seconds").unwrap_or(120) as f64;
+    if len > max + 0.01 {
+        return Err(ApiError::bad(format!(
+            "{} lip-syncs at most {max} s at a time ({len:.1} s asked): do it in parts with \
+             audio_in_s/audio_out_s and join them with video_assemble",
+            spec.id
+        )));
+    }
+    let frames = ((len * fps + 1e-6).floor() as u32).max(1);
+    let cap = spec.limit_u32("max_long_side").unwrap_or(1920) as f64;
+    let scale = (cap / w0.max(h0) as f64).min(1.0);
+    let even = |v: u32| ((v as f64 * scale / 2.0).round() as u32).max(1) * 2;
+    let round = |v: f64| (v * 1000.0).round() / 1000.0;
+    let out = start + frames as f64 / fps;
+    p.insert("width".into(), json!(even(w0)));
+    p.insert("height".into(), json!(even(h0)));
+    p.insert("fps".into(), json!(fps));
+    p.insert("frames".into(), json!(frames));
+    p.insert(
+        "duration_s".into(),
+        json!(((frames as f64 / fps) * 100.0).round() / 100.0),
+    );
+    p.insert("audio_in_s".into(), json!(round(start)));
+    p.insert("audio_out_s".into(), json!(round(out)));
+    let note = if len > video_s + 0.05 {
+        Some(format!(
+            "The audio ({len:.1} s) is longer than the video ({video_s:.1} s), so the video \
+             plays forward and then backward to cover it. A video at least as long as the \
+             audio looks more natural."
+        ))
+    } else if video_s > len + 0.5 {
+        Some(format!(
+            "The video is {video_s:.1} s and the audio {len:.1} s, so the result is the first \
+             {len:.1} s of the video. To keep the rest, add the original after it in \
+             video_assemble with in_s={}.",
+            round(frames as f64 / fps)
+        ))
+    } else {
+        None
+    };
+    if let Some(n) = note {
+        p.insert("lipsync_note".into(), json!(n));
+    }
+    Ok(())
+}
+
 /// The kinds of file each job kind takes as input.
 fn check_input_kinds(shared: &Shared, kind: &str, inputs: &[InputRef]) -> Result<(), ApiError> {
     for i in inputs {
@@ -687,6 +823,8 @@ fn check_input_kinds(shared: &Shared, kind: &str, inputs: &[InputRef]) -> Result
             ("video.generate", "soundtrack") => &["audio", "video"],
             // A video continues from its last frame.
             ("video.generate", "init") => &["image", "video"],
+            ("video.lipsync", "init") => &["video"],
+            ("video.lipsync", "soundtrack") => &["audio", "video"],
             ("engine.pull", _) => &[],
             _ => &["image"],
         };
@@ -970,6 +1108,75 @@ mod tests {
         );
         assert!(video_size_for(&params(json!({"aspect": "16:0"})), &s, None).is_err());
         assert!(video_size_for(&params(json!({"width": 2000, "height": 500})), &s, None).is_err());
+    }
+
+    #[test]
+    fn lipsync_covers_the_audio_at_the_videos_rate_and_size() {
+        let mut s = spec("lips", &["lipsync"], true, 0);
+        s.limits.insert("max_seconds".into(), json!(60));
+        s.limits.insert("max_long_side".into(), json!(1920));
+        let run = |p: Value, dims: (u32, u32)| {
+            let mut p = params(p);
+            lipsync_params(&mut p, &s, Some(dims)).map(|()| p)
+        };
+        // The whole line at the video's own rate; the video is longer, so it is cut.
+        let p = run(
+            json!({ "_video_s": 10.0, "_video_fps": 25.0, "_audio_s": 4.27 }),
+            (1080, 1920),
+        )
+        .unwrap();
+        assert_eq!(
+            (p["fps"].clone(), p["frames"].clone()),
+            (json!(25.0), json!(106))
+        );
+        assert_eq!(
+            (p["width"].clone(), p["height"].clone()),
+            (json!(1080), json!(1920))
+        );
+        assert_eq!(p["audio_in_s"], json!(0.0));
+        assert_eq!(p["audio_out_s"], json!(4.24));
+        assert!(p["lipsync_note"].as_str().unwrap().contains("in_s=4.24"));
+        assert!(p.get("_video_s").is_none() && p.get("_audio_s").is_none());
+        // A stretch of a longer line, on a shorter video: it loops. 4K is scaled down.
+        let p = run(
+            json!({ "_video_s": 3.0, "_video_fps": 24.0, "_audio_s": 30.0,
+                    "audio_in_s": 2.0, "audio_out_s": 8.0 }),
+            (3840, 2160),
+        )
+        .unwrap();
+        assert_eq!(p["frames"], json!(144));
+        assert_eq!(
+            (p["width"].clone(), p["height"].clone()),
+            (json!(1920), json!(1080))
+        );
+        assert!(p["lipsync_note"].as_str().unwrap().contains("backward"));
+        // Lengths that match closely: no note.
+        let p = run(
+            json!({ "_video_s": 5.0, "_video_fps": 30.0, "_audio_s": 4.9 }),
+            (720, 720),
+        )
+        .unwrap();
+        assert!(p.get("lipsync_note").is_none());
+        // Mistakes.
+        let base = json!({ "_video_s": 5.0, "_audio_s": 4.0 });
+        for (extra, want) in [
+            (json!({ "audio_in_s": 4.5 }), "outside the audio"),
+            (json!({ "audio_out_s": 9.0 }), "past the end"),
+            (
+                json!({ "audio_in_s": 1.0, "audio_out_s": 1.1 }),
+                "at least 0.2 s",
+            ),
+            (json!({ "fps": 90 }), "fps"),
+        ] {
+            let mut p = base.clone();
+            p.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let e = run(p, (640, 640)).unwrap_err();
+            assert!(format!("{e:?}").contains(want), "{e:?}");
+        }
+        let long = json!({ "_video_s": 90.0, "_audio_s": 90.0 });
+        assert!(format!("{:?}", run(long, (640, 640)).unwrap_err()).contains("in parts"));
     }
 
     #[test]

@@ -17,10 +17,12 @@ from kinokiln_worker.video import VideoWriter, start_frame, write_wav
 
 class FakeVideoEngine(Engine):
     def run(self, task: str, params: dict[str, Any], inputs: list[Input], ctx: RunContext) -> list[Output]:
-        if task not in ("t2v", "i2v"):
+        if task not in ("t2v", "i2v", "lipsync"):
             raise ValueError(f"fake-video cannot do {task!r}")
         if params.get("fail"):
             raise RuntimeError("fake failure requested")
+        if task == "lipsync":
+            return [self._lipsync(params, inputs, ctx)]
         width, height = int(params["width"]), int(params["height"])
         fps = float(params.get("fps", 24))
         frames = int(params["frames"])
@@ -81,3 +83,26 @@ class FakeVideoEngine(Engine):
             meta["soundtrack_in_s"] = params.get("soundtrack_in_s", 0.0)
             meta["soundtrack_out_s"] = params.get("soundtrack_out_s")
         return [Output(out, meta)]
+
+    def _lipsync(self, params: dict[str, Any], inputs: list[Input], ctx: RunContext) -> Output:
+        """Stand-in for lip-sync: the video (looped if short) at the requested size and
+        rate, with the stretch of audio it was asked to say as its sound."""
+        import subprocess
+
+        video, audio = self.first_input(inputs, "init"), self.first_input(inputs, "soundtrack")
+        if video is None or audio is None:
+            raise ValueError("lip-sync needs a video and the audio to say")
+        width, height = int(params["width"]), int(params["height"])
+        fps, frames = float(params["fps"]), int(params["frames"])
+        start = float(params.get("audio_in_s", 0.0))
+        ctx.progress(0.5, 1.0, "lip-sync")
+        out = ctx.output_path(f"lipsync-{video.path.stem}.mp4")
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-i", str(video.path),
+            "-ss", f"{start:.3f}", "-i", str(audio.path),
+            "-map", "0:v", "-map", "1:a", "-vf", f"fps={fps:g},scale={width}:{height}",
+            "-frames:v", str(frames), "-t", f"{frames / fps:.3f}",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(out),
+        ], check=True)
+        return Output(out, {"fps": fps, "frames": frames, "audio_in_s": start,
+                            "audio_out_s": params.get("audio_out_s")})

@@ -76,7 +76,9 @@ class VideoWriter:
             cmd += ["-c:v", "libx264", "-preset", "medium", "-crf", "17"]
         cmd += ["-pix_fmt", "yuv420p", "-movflags", "+faststart"]
         if self.audio is not None:
-            cmd += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
+            # The picture sets the length: pad the sound with silence rather than let
+            # -shortest drop the last frame when the two end together.
+            cmd += ["-af", "apad", "-c:a", "aac", "-b:a", "192k", "-shortest"]
         return cmd + [str(self.path)]
 
     def __enter__(self) -> "VideoWriter":

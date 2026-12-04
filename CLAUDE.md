@@ -7,7 +7,7 @@ interface through the `kinokiln` MCP server.
 ## Using Kinokiln from Claude Code
 
 - Tools are on the `kinokiln` MCP server: `image_generate`, `image_edit`, `image_transform`,
-  `video_generate`, `speech_generate`, `music_generate`, `audio_transcribe`,
+  `video_generate`, `video_lipsync`, `speech_generate`, `music_generate`, `audio_transcribe`,
   `video_assemble`, `jobs_wait`,
   `jobs_list`, `jobs_cancel`, `assets_*`, `characters_list`, `character_save`,
   `engines_list`, `presets_list`, `status`.
@@ -16,7 +16,8 @@ interface through the `kinokiln` MCP server.
   skill.
 - Video clips take minutes: `video_generate` usually returns a job id to follow with
   `jobs_wait`; the preview is a 4-frame contact sheet. With `soundtrack` (a voice line)
-  the person in the start image says it, lips in sync. See the `kinokiln-video` skill.
+  the person in the start image says it, lips in sync. `video_lipsync` makes someone in
+  an existing video say new audio (dubbing), in seconds. See the `kinokiln-video` skill.
 - Audio previews are waveforms; Claude cannot hear. Check spoken words with
   `audio_transcribe`. Characters can carry a saved voice for `speech_generate`. See the
   `kinokiln-audio` skill.

@@ -11,9 +11,22 @@ from typing import Any
 from kinokiln_worker.video import ffmpeg_path
 
 
-def to_wav(src: Path, dst: Path, sample_rate: int, mono: bool = True) -> Path:
-    """Decode ``src`` (any audio, or a video's soundtrack) to 16-bit PCM WAV."""
-    cmd = [ffmpeg_path(), "-v", "error", "-y", "-i", str(src), "-vn", "-ar", str(sample_rate)]
+def to_wav(
+    src: Path,
+    dst: Path,
+    sample_rate: int,
+    mono: bool = True,
+    start: float | None = None,
+    duration: float | None = None,
+) -> Path:
+    """Decode ``src`` (any audio, or a video's soundtrack) to 16-bit PCM WAV, optionally
+    only ``duration`` seconds from ``start``."""
+    cmd = [ffmpeg_path(), "-v", "error", "-y"]
+    if start:
+        cmd += ["-ss", f"{start:.3f}"]
+    if duration is not None:
+        cmd += ["-t", f"{duration:.3f}"]
+    cmd += ["-i", str(src), "-vn", "-ar", str(sample_rate)]
     if mono:
         cmd += ["-ac", "1"]
     cmd += ["-c:a", "pcm_s16le", str(dst)]

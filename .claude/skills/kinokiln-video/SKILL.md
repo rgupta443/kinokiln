@@ -1,6 +1,6 @@
 ---
 name: kinokiln-video
-description: Make short video clips locally with Kinokiln (LTX-2.3 on this Mac): text-to-video, animating a still or a character, camera moves, synchronized sound, and talking clips where a person says a given voice line with matching lips. Use when the user asks for a video, clip, shot, animation, reel/TikTok/ad footage, b-roll, a talking head, a presenter or spokesperson video, UGC with someone speaking to camera, lip-sync, or to animate, "bring to life" or make an image or character talk.
+description: Make short video clips locally with Kinokiln (LTX-2.3 and MuseTalk on this Mac): text-to-video, animating a still or a character, camera moves, synchronized sound, talking clips where a person says a given voice line with matching lips, and dubbing existing video (new words on someone already filmed). Use when the user asks for a video, clip, shot, animation, reel/TikTok/ad footage, b-roll, a talking head, a presenter or spokesperson video, UGC with someone speaking to camera, lip-sync, dubbing, a translated or re-voiced video, changing what someone says in a video, or to animate, "bring to life" or make an image or character talk.
 ---
 
 # Making video with Kinokiln
@@ -68,7 +68,32 @@ seconds.
 A video passed as `image` also continues an ordinary shot: the new clip starts where the
 old one ended.
 
-Dubbing an existing video (new words on a person already filmed) is not supported yet.
+## Dubbing an existing video (lip-sync)
+
+`video_lipsync(video, audio)` makes the person in a video say new audio: MuseTalk repaints
+the mouth and jaw in every frame to match the speech, and the audio becomes the clip's
+sound. Everything else (eyes, head movement, background) stays as filmed. It is fast:
+about 10 frames a second (a 10 s clip in about 30 s), so try it before regenerating.
+
+Use it to change a line, translate a clip, re-voice a talking clip, or put a voice-over
+on a clip of someone talking. For a still image that should talk, use `video_generate`
+with `soundtrack` instead (above): that animates the whole face and head.
+
+- **The video:** one clearly visible face, mostly toward the camera, mouth not covered.
+  Side profiles, a hand or mic over the mouth, or tiny faces fail or look wrong. Frames
+  where no face is found are left as they are (`frames_without_face` in the result).
+- **Lengths:** the result is as long as the audio (or `audio_in_s`-`audio_out_s` of it).
+  A longer video is cut; a shorter one plays forward then backward, which shows on
+  clips with big movements. Read `lipsync_note`; give a video at least as long as the
+  line when you can (make it with `video_generate`, `duration_s` a little over the line).
+- **The audio:** a dry voice, checked with `audio_transcribe`. Music goes on afterwards in
+  `video_assemble`; keep the dubbed clip's own sound, which is the voice.
+- **Check it** like a talking clip: words with m, b or p in `audio_transcribe(words=true)`,
+  then `assets_get(clip, frames_at=[...])` at those times; lips should close there. Look
+  for a ghost of the old mouth or a seam around the chin. Earrings or rings near the nose
+  or mouth may look softer.
+- To keep the rest of a longer video after the dubbed part, `video_assemble` the dub and
+  then the original from `in_s` = the dub's length (the note gives the number).
 
 ## Writing the prompt
 

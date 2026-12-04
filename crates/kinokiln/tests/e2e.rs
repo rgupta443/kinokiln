@@ -1201,6 +1201,93 @@ async fn audio_end_to_end() {
             r.content
         );
     }
+
+    // Lip-sync an existing video to new audio: the result is as long as the audio, has
+    // it as its sound, and says when the video was longer.
+    let r = call(
+        "video_lipsync",
+        json!({ "video": first_clip, "audio": speech, "engine": "fake-video" }),
+    )
+    .await;
+    let body = text_of(&r);
+    let dub = &body["jobs"][0];
+    assert_eq!(dub["status"], "succeeded", "{body}");
+    let v = &dub["assets"][0];
+    assert_eq!(v["has_audio"], true, "{v}");
+    assert_eq!(v["width"], first["assets"][0]["width"]);
+    let frames = (speech_len * 24.0 + 1e-6).floor();
+    assert!(
+        (v["duration_s"].as_f64().unwrap() - frames / 24.0).abs() < 0.06,
+        "{v} vs {speech_len}"
+    );
+    assert_eq!(dub["audio_in_s"], 0.0);
+    assert!(
+        dub["lipsync_note"].as_str().unwrap().contains("the first"),
+        "{dub}"
+    );
+    let d = e
+        .client
+        .get_value(&format!("/api/assets/{}", v["asset_id"].as_str().unwrap()))
+        .await
+        .unwrap();
+    let roles: Vec<&str> = d["parents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["role"].as_str().unwrap())
+        .collect();
+    assert!(
+        roles.contains(&"init") && roles.contains(&"soundtrack"),
+        "{roles:?}"
+    );
+
+    // Audio longer than the video: the video loops to cover it.
+    let r = call(
+        "video_lipsync",
+        json!({ "video": first_clip, "audio": long, "audio_in_s": 1.0, "audio_out_s": 13.5,
+                "engine": "fake-video" }),
+    )
+    .await;
+    let body = text_of(&r);
+    let dub = &body["jobs"][0];
+    assert_eq!(dub["status"], "succeeded", "{body}");
+    assert!(
+        (dub["assets"][0]["duration_s"].as_f64().unwrap() - 12.5).abs() < 0.06,
+        "{dub}"
+    );
+    assert_eq!(dub["audio_out_s"], 13.5);
+    assert!(
+        dub["lipsync_note"]
+            .as_str()
+            .unwrap()
+            .contains("forward and then backward"),
+        "{dub}"
+    );
+
+    for (a, want) in [
+        (
+            json!({ "video": img, "audio": speech }),
+            "video.lipsync takes video as init",
+        ),
+        (
+            json!({ "video": first_clip, "audio": speech, "audio_out_s": 99.0 }),
+            "past the end of the audio",
+        ),
+        (
+            json!({ "video": first_clip, "audio": speech, "audio_in_s": 99.0 }),
+            "outside the audio",
+        ),
+    ] {
+        let mut a = a;
+        a["engine"] = json!("fake-video");
+        let r = call("video_lipsync", a.clone()).await;
+        assert_eq!(r.is_error, Some(true), "{a} should fail");
+        assert!(
+            format!("{:?}", r.content).contains(want),
+            "{a}: {:?}",
+            r.content
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
