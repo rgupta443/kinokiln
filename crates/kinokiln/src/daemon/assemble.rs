@@ -92,11 +92,7 @@ fn caption_source(t: &Timeline, plan: &Plan) -> Result<Option<String>, String> {
 /// Validate and resolve a `video.assemble` request into `job` (inputs and params).
 /// Transcriptions the captions need are queued first, so they run before the render.
 pub fn prepare(shared: &Shared, req: &NewJob, job: &mut Job) -> Result<(), ApiError> {
-    let raw = req
-        .params
-        .get("timeline")
-        .cloned()
-        .ok_or_else(|| bad("video.assemble needs params.timeline"))?;
+    let (raw, project) = super::projects::timeline_for(shared, &req.params)?;
     let mut t: Timeline = serde_json::from_value(raw).map_err(|e| bad(format!("timeline: {e}")))?;
     let resolve = |a: &str| shared.library.resolve(a).map_err(|e| bad(format!("{e:#}")));
     for c in &mut t.clips {
@@ -201,6 +197,16 @@ pub fn prepare(shared: &Shared, req: &NewJob, job: &mut Job) -> Result<(), ApiEr
         "duration_s": (plan.total_s * 100.0).round() / 100.0,
         "warnings": plan.warnings,
     });
+    // A draft: save the checked timeline as its newest version, rendered by this job.
+    if let Some(p) = project {
+        let id = p.id.clone();
+        let title = req.params.get("title").and_then(Value::as_str);
+        let (n, title) =
+            super::projects::record(shared, p, job.params["timeline"].clone(), title, job)?;
+        job.params["project"] = json!(id);
+        job.params["project_version"] = json!(n);
+        job.params["title"] = json!(title);
+    }
     // Queue after the transcriptions it waits for.
     job.created_at = crate::util::now();
     Ok(())
@@ -446,6 +452,11 @@ async fn render(ctx: &mut Ctx<'_>, job: &Job, started: Instant) -> Result<(), Ru
         .get("title")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let project = job
+        .params
+        .get("project")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let asset = shared.library.ingest(
         &out,
         false,
@@ -460,6 +471,8 @@ async fn render(ctx: &mut Ctx<'_>, job: &Job, started: Instant) -> Result<(), Ru
             engine_commercial_ok: true,
             parents: job.inputs.clone(),
             title,
+            tags: project.iter().map(|p| format!("project:{p}")).collect(),
+            project: project.clone(),
             meta,
             params: Some(job.params.clone()),
             ..Default::default()

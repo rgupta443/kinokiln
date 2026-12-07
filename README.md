@@ -57,6 +57,12 @@ word timings, the spoken word highlighted) and titles. It renders in the daemon 
 and VideoToolbox: a 14 s 1080x1920 video with five clips, voice, music, captions and titles
 takes about 4 s. Text is drawn in Rust with the macOS fonts, so any ffmpeg build works.
 
+**Drafts.** Pass `project` to `video_assemble` and the edit is saved as a draft. Later
+changes are sent as JSON Patch operations on the saved timeline ("swap clip 3", "new
+closing line") instead of the whole timeline, every render is kept as a numbered version,
+and any version can be put back. The gallery lists drafts above the library; click one to
+see its renders.
+
 | Engine | Task | Licence | Download | Measured on M4 Max (36 GB) |
 |---|---|---|---|---|
 | `z-image-turbo` (8-bit) | text to image | Apache-2.0 | 32.8 GB | ~50 s per 1024x1024 image (9 steps), 11.8 GB peak |

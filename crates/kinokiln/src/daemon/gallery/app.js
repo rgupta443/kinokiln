@@ -3,7 +3,7 @@
 
 const $ = (sel) => document.querySelector(sel);
 const state = {
-  jobs: new Map(), assets: [], characters: [], kind: "", query: "", current: null,
+  jobs: new Map(), assets: [], characters: [], projects: [], kind: "", query: "", current: null,
   // Optional tag filter, e.g. "character:maya" (also read from ?tag= so tools can link to it).
   tag: new URLSearchParams(location.search).get("tag") || "",
 };
@@ -132,14 +132,44 @@ function setTag(tag) {
   history.replaceState(null, "", url);
   renderTagFilter();
   renderCharacters();
+  renderProjects();
   loadAssets();
 }
 
 function renderTagFilter() {
   const b = $("#tag-filter");
   b.hidden = !state.tag;
-  const c = state.characters.find((x) => `character:${x.id}` === state.tag);
+  const c = state.characters.find((x) => `character:${x.id}` === state.tag)
+    || state.projects.find((x) => x.tag === state.tag);
   b.textContent = state.tag ? `${c ? c.name : state.tag} ✕` : "";
+}
+
+// ---- projects (saved edits) ----------------------------------------------------------
+
+async function loadProjects() {
+  const { projects } = await api("/api/projects");
+  state.projects = projects;
+  renderProjects();
+  renderTagFilter();
+}
+
+function renderProjects() {
+  const box = $("#projects");
+  box.hidden = state.projects.length === 0;
+  box.replaceChildren(...state.projects.map((p) => {
+    const cover = p.latest?.asset_id;
+    const n = p.versions;
+    return el("button", {
+      class: `char${state.tag === p.tag ? " on" : ""}`,
+      title: p.notes || p.name,
+      onclick: () => setTag(state.tag === p.tag ? "" : p.tag),
+    },
+      cover ? el("img", { src: `/thumbs/${cover}`, alt: "" }) : el("span", { class: "char-blank" }, "▶"),
+      el("span", { class: "char-name" }, p.name),
+      el("span", { class: "char-sub muted" },
+        `${n} version${n === 1 ? "" : "s"}${p.changed_since_render ? " · edited" : ""}`),
+    );
+  }));
 }
 
 // ---- characters --------------------------------------------------------------------
@@ -232,6 +262,7 @@ async function openAsset(id) {
     ["Licence", `${d.license || "unknown"}${d.commercial_ok ? "" : " (non-commercial)"}`],
     ["Created", new Date(d.created_at * 1000).toLocaleString()],
     ["Character", d.character_id],
+    ["Project", d.project],
     ["Tags", d.tags?.length ? d.tags.join(", ") : null],
     ["Path", d.path],
   ].filter(([, v]) => v !== null && v !== undefined);
@@ -272,7 +303,10 @@ async function rate(id, rating) {
 
 function connectEvents() {
   const es = new EventSource("/api/events");
-  es.onopen = () => { setConn(true); loadJobs(); loadAssets(); loadCharacters().catch(() => {}); };
+  es.onopen = () => {
+    setConn(true); loadJobs(); loadAssets();
+    loadCharacters().catch(() => {}); loadProjects().catch(() => {});
+  };
   es.onerror = () => setConn(false);
   es.onmessage = (msg) => {
     const ev = JSON.parse(msg.data);
@@ -286,6 +320,7 @@ function connectEvents() {
       state.assets = state.assets.filter(matchesFilter);
       renderGrid();
       if (ev.asset.character_id) loadCharacters().catch(() => {}); // image counts
+      if (ev.asset.project) loadProjects().catch(() => {}); // a new version
     }
   };
 }

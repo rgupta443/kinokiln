@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_stream::wrappers::BroadcastStream;
 
-use super::{ApiError, Shared, characters, submit};
+use super::{ApiError, Shared, characters, projects, submit};
 use crate::models::{AssetDetail, CharacterSave, JobStatus, NewJob, Status};
 use crate::presets::Preset;
 use crate::store::{AssetQuery, AssetUpdate};
@@ -46,6 +46,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/presets", get(list_presets))
         .route("/api/characters", get(list_characters).post(save_character))
         .route("/api/characters/{id}", get(get_character))
+        .route("/api/projects", get(list_projects))
+        .route("/api/projects/{id}", get(get_project).patch(update_project))
         .route("/api/events", get(events))
         .route("/api/shutdown", post(shutdown))
         .route("/files/{id}", get(file))
@@ -281,6 +283,32 @@ async fn save_character(
     .await
     .map_err(|e| ApiError::from(anyhow::anyhow!("saving character: {e}")))??;
     Ok(Json(saved))
+}
+
+async fn list_projects(State(s): State<AppState>) -> ApiResult<Value> {
+    let list = s
+        .store
+        .list_projects()?
+        .iter()
+        .map(|p| projects::view(&s, p, false))
+        .collect::<Result<Vec<_>, ApiError>>()?;
+    Ok(Json(json!({ "projects": list })))
+}
+
+async fn get_project(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    let p = projects::get(&s, &id)?;
+    Ok(Json(json!({ "project": projects::view(&s, &p, true)? })))
+}
+
+async fn update_project(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    Json(u): Json<crate::models::ProjectUpdate>,
+) -> ApiResult<Value> {
+    Ok(Json(match projects::update(&s, &id, u)? {
+        Some(p) => json!({ "project": projects::view(&s, &p, true)? }),
+        None => json!({ "deleted": id }),
+    }))
 }
 
 #[derive(Deserialize)]

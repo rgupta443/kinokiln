@@ -22,7 +22,8 @@ Kinokiln is a local generative media studio running on this Mac's GPU (Apple Sil
 images, consistent characters, video clips (including talking clips: a portrait plus a voice \
 line as `soundtrack`, lips in sync), lip-syncing existing video to new audio \
 (video_lipsync), speech, music, transcription and assembling \
-finished videos (video_assemble: clips, voice-over, music, captions, titles). \
+finished videos (video_assemble: clips, voice-over, music, captions, titles; pass `project` \
+to keep an edit as a draft and revise it later with `patch`, see projects_list). \
 Generation runs as queued jobs in a local daemon, one at a time. \
 Generate tools wait up to `wait_s` seconds (default 60) and return the finished assets with \
 small previews; if a job is still running they return its job id, and jobs_wait continues \
@@ -102,9 +103,21 @@ pub struct ImageEditArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct VideoAssembleArgs {
     /// What to put together: `clips` (videos, images or colour cards, in order) plus
-    /// optional `audio`, `captions` and `texts`.
-    pub timeline: crate::edit::Timeline,
-    /// A title for the finished video in the library.
+    /// optional `audio`, `captions` and `texts`. With a saved `project` it may be left out
+    /// (render the saved timeline, or `patch` it).
+    pub timeline: Option<crate::edit::Timeline>,
+    /// Save this edit as a draft under this name (or the id of a saved one), so it can be
+    /// revised later with `patch` instead of the whole timeline. Each render becomes a new
+    /// version; a full `timeline` replaces the saved one.
+    pub project: Option<String>,
+    /// Changes to the project's saved timeline as JSON Patch (RFC 6902) operations, e.g.
+    /// [{"op": "replace", "path": "/clips/2/asset", "value": "a_..."},
+    ///  {"op": "add", "path": "/texts/-", "value": {"text": "Shop now", "start_s": 9}},
+    ///  {"op": "remove", "path": "/audio/1"}]. Paths count from 0; use "add" to set a field
+    /// that is not in the saved timeline yet (projects_list shows it).
+    pub patch: Option<Vec<Value>>,
+    /// A title for the finished video in the library (with a project, the renders are
+    /// titled "<title> v<n>").
     pub title: Option<String>,
     /// Seconds to wait for the render (default 60, max 600).
     pub wait_s: Option<u64>,
@@ -347,6 +360,30 @@ pub struct EnginesPullArgs {
     pub engine: String,
     /// Seconds to wait (default 5). Downloads usually take minutes; follow with jobs_wait.
     pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProjectsListArgs {
+    /// One project in full: its saved timeline and every version. Omit to list them all.
+    pub id: Option<String>,
+    /// Include the latest render's contact sheet (one project only; default true).
+    pub preview: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProjectUpdateArgs {
+    /// Project id or name.
+    pub id: String,
+    pub name: Option<String>,
+    /// Notes for later (what was asked for, what is left to do); "" clears them.
+    pub notes: Option<String>,
+    /// Title for its renders ("<title> v<n>"); "" goes back to the name.
+    pub title: Option<String>,
+    /// Make this version's timeline the current one again (render it with
+    /// video_assemble(project=...)).
+    pub revert_to: Option<u32>,
+    /// true deletes the project (its renders stay in the library).
+    pub delete: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -856,7 +893,9 @@ impl KinokilnMcp {
         cards in order with cuts or transitions, voice-over, music (levelled, and ducked under \
         the voice automatically), sound effects, burned-in captions from the speech, and \
         titles. Renders an MP4 on this Mac in seconds to a minute; returns it with a contact \
-        sheet, its loudness and any warnings (e.g. a voice-over longer than the picture)."
+        sheet, its loudness and any warnings (e.g. a voice-over longer than the picture). \
+        Pass `project` to keep the edit as a draft: later calls revise it with `patch` and \
+        every render is kept as a version (projects_list, project_update)."
     )]
     async fn video_assemble(
         &self,
@@ -864,8 +903,15 @@ impl KinokilnMcp {
         meta: RequestMetaObject,
         peer: Peer<RoleServer>,
     ) -> ToolResult {
+        if a.timeline.is_none() && a.project.is_none() {
+            return Ok(render::error(
+                "video_assemble needs a timeline, or a saved project (see projects_list)",
+            ));
+        }
         let mut params = Map::new();
-        params.insert("timeline".into(), json!(a.timeline));
+        put(&mut params, "timeline", a.timeline);
+        put(&mut params, "project", a.project);
+        put(&mut params, "patch", a.patch);
         put(&mut params, "title", a.title);
         let job = NewJob {
             kind: "video.assemble".into(),
@@ -1143,6 +1189,76 @@ impl KinokilnMcp {
         let v = try_tool!(
             self.call("PATCH", &format!("/api/assets/{}", a.asset_id), Some(&body))
                 .await
+        );
+        Ok(render::text(&v))
+    }
+
+    #[tool(
+        description = "Saved video edits (drafts made with video_assemble(project=...)): \
+        name, versions and the latest render. Pass an id for one in full: its saved timeline \
+        (to write a patch against) and every version with its render."
+    )]
+    async fn projects_list(&self, Parameters(a): Parameters<ProjectsListArgs>) -> ToolResult {
+        let Some(id) = &a.id else {
+            let v = try_tool!(self.call("GET", "/api/projects", None).await);
+            let none = v["projects"].as_array().is_none_or(|l| l.is_empty());
+            let body = json!({
+                "projects": v["projects"],
+                "note": if none {
+                    "No projects yet: pass project to video_assemble to keep an edit as a draft."
+                } else {
+                    "Pass an id for the saved timeline and history; revise with \
+                     video_assemble(project=id, patch=[...])."
+                },
+            });
+            return Ok(render::text(&body));
+        };
+        let v = try_tool!(
+            self.call("GET", &format!("/api/projects/{}", urlencode(id)), None)
+                .await
+        );
+        let project = &v["project"];
+        let body = json!({
+            "project": project,
+            "use": format!(
+                "video_assemble(project=\"{}\") renders the saved timeline; add patch=[...] to \
+                 change it first. project_update(revert_to=n) puts an earlier version back.",
+                project["id"].as_str().unwrap_or(id)
+            ),
+        });
+        let mut content = vec![rmcp::model::ContentBlock::text(render::pretty(&body))];
+        if a.preview.unwrap_or(true)
+            && let Some(asset) = project["latest"]["asset_id"].as_str()
+            && let Ok(d) = self
+                .call("GET", &format!("/api/assets/{asset}"), None)
+                .await
+            && let Ok(d) = serde_json::from_value::<AssetDetail>(d)
+        {
+            content.extend(render::previews(std::iter::once(&d.asset), false));
+        }
+        Ok(CallToolResult::success(content))
+    }
+
+    #[tool(
+        description = "Rename a project (draft), set its notes or render title, put an \
+        earlier version's timeline back (revert_to), or delete it. Renders stay in the \
+        library."
+    )]
+    async fn project_update(&self, Parameters(a): Parameters<ProjectUpdateArgs>) -> ToolResult {
+        let body = json!({
+            "name": a.name,
+            "notes": a.notes,
+            "title": a.title,
+            "revert_to": a.revert_to,
+            "delete": a.delete.unwrap_or(false),
+        });
+        let v = try_tool!(
+            self.call(
+                "PATCH",
+                &format!("/api/projects/{}", urlencode(&a.id)),
+                Some(&body)
+            )
+            .await
         );
         Ok(render::text(&v))
     }

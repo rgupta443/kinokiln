@@ -1515,3 +1515,196 @@ async fn assemble_end_to_end() {
         .contains("focus")
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn drafts_end_to_end() {
+    let e = env().await;
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let server = KinokilnMcp::new(e.paths.clone(), false);
+    tokio::spawn(async move {
+        let running = server.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let client = ().serve(client_io).await.unwrap();
+    let call = |name: &'static str, a: Value| {
+        let client = &client;
+        async move {
+            client
+                .call_tool(CallToolRequestParams::new(name).with_arguments(args(a)))
+                .await
+                .unwrap()
+        }
+    };
+    let made = |r: CallToolResult| {
+        let body = text_of(&r);
+        assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+        body["jobs"][0].clone()
+    };
+    let still = |prompt: &'static str| {
+        let call = &call;
+        async move {
+            let job = made(
+                call(
+                    "image_generate",
+                    json!({ "prompt": prompt, "engine": "fake", "width": 320, "height": 192,
+                            "params": { "steps": 1, "step_delay": 0.0 } }),
+                )
+                .await,
+            );
+            job["assets"][0]["asset_id"].as_str().unwrap().to_string()
+        }
+    };
+    let (a, b, c) = (
+        still("a boat").await,
+        still("a lighthouse").await,
+        still("a gull").await,
+    );
+
+    // No projects yet.
+    let r = call("projects_list", json!({})).await;
+    assert!(
+        text_of(&r)["note"]
+            .as_str()
+            .unwrap()
+            .contains("No projects yet")
+    );
+
+    // Start a draft with a whole timeline: version 1, tagged with the project.
+    let v1 = made(
+        call(
+            "video_assemble",
+            json!({ "project": "Harbour Ad", "title": "Harbour",
+                    "timeline": { "aspect": "16:9", "resolution": 180,
+                                  "clips": [ { "asset": a, "duration_s": 1.0 },
+                                             { "asset": b, "duration_s": 1.0 } ] } }),
+        )
+        .await,
+    );
+    assert_eq!(v1["project"], "harbour-ad");
+    assert_eq!(v1["project_version"], 1);
+    let v1_asset = v1["assets"][0]["asset_id"].as_str().unwrap().to_string();
+    let d = e
+        .client
+        .get_value(&format!("/api/assets/{v1_asset}"))
+        .await
+        .unwrap();
+    assert_eq!(d["title"], "Harbour v1");
+    assert_eq!(d["project"], "harbour-ad");
+    assert!(
+        d["tags"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("project:harbour-ad"))
+    );
+
+    // Revise it with a patch (by name or id): swap a clip, add one and a title.
+    let v2 = made(
+        call(
+            "video_assemble",
+            json!({ "project": "harbour-ad", "patch": [
+                { "op": "replace", "path": "/clips/1/asset", "value": c },
+                { "op": "add", "path": "/clips/-", "value": { "color": "black", "duration_s": 0.5 } },
+                { "op": "add", "path": "/texts", "value": [ { "text": "SALE" } ] }
+            ] }),
+        )
+        .await,
+    );
+    assert_eq!(v2["project_version"], 2);
+    assert!((v2["assets"][0]["duration_s"].as_f64().unwrap() - 2.5).abs() < 0.1);
+
+    // The saved timeline and history; nulls are left out.
+    let r = call("projects_list", json!({ "id": "Harbour Ad" })).await;
+    let p = &text_of(&r)["project"];
+    assert_eq!(p["timeline"]["clips"][1]["asset"], json!(c));
+    assert_eq!(p["timeline"]["texts"][0]["text"], "SALE");
+    assert!(p["timeline"]["clips"][0].get("fit").is_none(), "{p}");
+    assert_eq!(p["history"].as_array().unwrap().len(), 2);
+    assert_eq!(p["history"][0]["asset_id"], json!(v1_asset));
+    assert_eq!(p["history"][1]["status"], "succeeded");
+    assert_eq!(p["changed_since_render"], false);
+    assert_eq!(images_of(&r), 1, "the latest render's contact sheet");
+
+    // A bad patch changes nothing and says which operation failed.
+    let r = call(
+        "video_assemble",
+        json!({ "project": "harbour-ad", "patch": [
+            { "op": "remove", "path": "/texts/0" },
+            { "op": "replace", "path": "/clips/7/asset", "value": a } ] }),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(format!("{:?}", r.content).contains("operation 2 failed"));
+    // A patch that breaks the timeline is refused before anything is saved.
+    let r = call(
+        "video_assemble",
+        json!({ "project": "harbour-ad", "patch": [
+            { "op": "replace", "path": "/clips/0/asset", "value": "a_missing" } ] }),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true));
+    let r = call(
+        "projects_list",
+        json!({ "id": "harbour-ad", "preview": false }),
+    )
+    .await;
+    assert_eq!(text_of(&r)["project"]["versions"], 2);
+
+    // Put version 1 back and render it again as version 3.
+    let r = call(
+        "project_update",
+        json!({ "id": "harbour-ad", "revert_to": 1, "notes": "client prefers v1" }),
+    )
+    .await;
+    let p = &text_of(&r)["project"];
+    assert_eq!(p["changed_since_render"], true);
+    assert_eq!(p["timeline"]["clips"][1]["asset"], json!(b));
+    let v3 = made(call("video_assemble", json!({ "project": "harbour-ad" })).await);
+    assert_eq!(v3["project_version"], 3);
+    assert!((v3["assets"][0]["duration_s"].as_f64().unwrap() - 2.0).abs() < 0.1);
+
+    // Listing, mistakes, deleting.
+    let r = call("projects_list", json!({})).await;
+    let list = text_of(&r);
+    assert_eq!(list["projects"][0]["versions"], 3);
+    assert_eq!(list["projects"][0]["notes"], "client prefers v1");
+    for (a, want) in [
+        (
+            json!({ "project": "nope", "patch": [] }),
+            "no project \\\"nope\\\" yet",
+        ),
+        (json!({ "patch": [] }), "needs a timeline"),
+        (
+            json!({ "project": "harbour-ad", "patch": { "op": "x" } }),
+            "expected a sequence",
+        ),
+    ] {
+        let r = call("video_assemble", a.clone()).await;
+        assert_eq!(r.is_error, Some(true), "{a}");
+        assert!(
+            format!("{:?}", r.content).contains(want),
+            "{a}: {:?}",
+            r.content
+        );
+    }
+    let r = call(
+        "project_update",
+        json!({ "id": "harbour-ad", "revert_to": 9 }),
+    )
+    .await;
+    assert!(format!("{:?}", r.content).contains("no version 9"));
+    let r = call(
+        "project_update",
+        json!({ "id": "harbour-ad", "delete": true }),
+    )
+    .await;
+    assert_eq!(text_of(&r)["deleted"], "harbour-ad");
+    let r = call("projects_list", json!({ "id": "harbour-ad" })).await;
+    assert_eq!(r.is_error, Some(true));
+    // The renders stay in the library.
+    assert!(
+        e.client
+            .get_value(&format!("/api/assets/{v1_asset}"))
+            .await
+            .is_ok()
+    );
+}

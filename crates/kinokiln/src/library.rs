@@ -35,6 +35,8 @@ pub struct Provenance {
     pub tags: Vec<String>,
     /// The main character in the image, when it was generated with characters.
     pub character_id: Option<String>,
+    /// The project (draft) a render belongs to.
+    pub project: Option<String>,
     pub meta: Value,
     /// Resolved job parameters, copied into the sidecar for reproducibility.
     pub params: Option<Value>,
@@ -167,7 +169,7 @@ impl Library {
             tags: prov.tags.clone(),
             rating: None,
             character_id: prov.character_id.clone(),
-            project: None,
+            project: prov.project.clone(),
             meta: {
                 let mut m = if prov.meta.is_null() {
                     json!({})

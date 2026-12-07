@@ -10,7 +10,7 @@ use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
-use crate::models::{Asset, Character, InputRef, Job, JobStatus, Lineage};
+use crate::models::{Asset, Character, InputRef, Job, JobStatus, Lineage, Project};
 use crate::util::now;
 
 const MIGRATIONS: &[&str] = &[
@@ -101,6 +101,17 @@ CREATE INDEX assets_by_character ON assets(character_id);
     r#"
 -- Results that are data rather than files (transcripts).
 ALTER TABLE jobs ADD COLUMN result TEXT;
+"#,
+    r#"
+-- Drafts: saved video_assemble timelines and their renders (the record is JSON in `data`).
+CREATE TABLE projects(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  data TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL
+);
+CREATE INDEX assets_by_project ON assets(project);
 "#,
 ];
 
@@ -603,6 +614,47 @@ impl Store {
     pub fn delete_character(&self, id: &str) -> anyhow::Result<bool> {
         let conn = self.conn.lock().unwrap();
         Ok(conn.execute("DELETE FROM characters WHERE id = ?1", [id])? > 0)
+    }
+
+    // ---- projects (drafts) -----------------------------------------------------------
+
+    pub fn put_project(&self, p: &Project) -> anyhow::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO projects(id, name, data, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, data = excluded.data,
+               updated_at = excluded.updated_at",
+            params![p.id, p.name, serde_json::to_string(p)?, p.created_at, p.updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_project(&self, id: &str) -> anyhow::Result<Option<Project>> {
+        let conn = self.conn.lock().unwrap();
+        let data: Option<String> = conn
+            .query_row("SELECT data FROM projects WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        data.map(|d| serde_json::from_str(&d).context("decoding project"))
+            .transpose()
+    }
+
+    pub fn list_projects(&self) -> anyhow::Result<Vec<Project>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT data FROM projects ORDER BY updated_at DESC")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for d in rows {
+            out.push(serde_json::from_str(&d?).context("decoding project")?);
+        }
+        Ok(out)
+    }
+
+    /// Removes the project record; its renders stay in the library.
+    pub fn delete_project(&self, id: &str) -> anyhow::Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("DELETE FROM projects WHERE id = ?1", [id])? > 0)
     }
 
     /// Images generated with this character (not counting soft-deleted ones). Counted by

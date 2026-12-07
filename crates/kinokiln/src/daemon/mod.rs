@@ -3,6 +3,7 @@
 mod api;
 mod assemble;
 pub mod characters;
+pub mod projects;
 pub mod protocol;
 mod runner;
 pub mod submit;

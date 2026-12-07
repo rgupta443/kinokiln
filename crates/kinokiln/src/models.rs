@@ -331,3 +331,51 @@ pub struct CharacterView {
     /// Images in the library generated with this character.
     pub images: usize,
 }
+
+/// A saved edit (a draft): the current `video_assemble` timeline and every render of it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Project {
+    /// Short stable id (`coffee-ad`), also used in the `project:<id>` tag on renders.
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    /// The current timeline, with asset ids resolved.
+    pub timeline: Value,
+    /// Title for renders (`<title> v<n>`); the name when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Every render, oldest first.
+    #[serde(default)]
+    pub versions: Vec<ProjectVersion>,
+    #[serde(default)]
+    pub created_at: f64,
+    #[serde(default)]
+    pub updated_at: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProjectVersion {
+    /// 1, 2, 3, ...
+    pub n: u32,
+    pub timeline: Value,
+    /// The render job; its status and video are looked up from it.
+    pub job_id: String,
+    pub created_at: f64,
+}
+
+/// Change a project's name, notes or render title, put an earlier version's timeline
+/// back, or delete it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProjectUpdate {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub revert_to: Option<u32>,
+    #[serde(default)]
+    pub delete: bool,
+}

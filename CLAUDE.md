@@ -10,6 +10,7 @@ interface through the `kinokiln` MCP server.
   `video_generate`, `video_lipsync`, `speech_generate`, `music_generate`, `audio_transcribe`,
   `video_assemble`, `jobs_wait`,
   `jobs_list`, `jobs_cancel`, `assets_*`, `characters_list`, `character_save`,
+  `projects_list`, `project_update`,
   `engines_list`, `presets_list`, `status`.
 - Characters (saved people, mascots or products) keep a subject consistent: pass
   `characters: ["<id>"]` to `image_generate` / `image_edit`. See the `kinokiln-characters`
@@ -23,7 +24,9 @@ interface through the `kinokiln` MCP server.
   `kinokiln-audio` skill.
 - Finished videos (ads, reels, slideshows) come from `video_assemble`: a timeline of clips
   plus voice-over, music, captions and titles, rendered by the daemon with ffmpeg in
-  seconds. Read the result's `warnings`. See the `kinokiln-edit` skill.
+  seconds. Read the result's `warnings`. Pass `project` to keep an edit as a draft and
+  revise it later with a JSON `patch` (`projects_list`, `project_update`; every render is
+  a version). See the `kinokiln-edit` skill.
 - Generation is queued and runs one job at a time. Calls wait up to `wait_s` (default 60 s);
   if a job is still running, call `jobs_wait` with the returned ids instead of resubmitting.
 - Pass files as asset ids (`a_...`) or absolute paths; paths are imported automatically.
@@ -36,6 +39,7 @@ interface through the `kinokiln` MCP server.
   - `daemon/runner.rs` - queue, worker supervision, memory budget, cancel.
   - `daemon/submit.rs` - request -> job (engine choice, licence gating, params, seed).
   - `daemon/characters.rs` - saving characters; turning them into references + prompt text.
+  - `daemon/projects.rs` - drafts: saved assembly timelines, JSON Patch edits, versions.
   - `daemon/assemble.rs` - `video.assemble` jobs: validation, auto-transcription for
     captions, rendering (no model worker).
   - `daemon/api.rs` + `daemon/gallery/` - HTTP API and the gallery page (embedded).

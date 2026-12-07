@@ -1,6 +1,6 @@
 ---
 name: kinokiln-edit
-description: Edit and assemble finished videos locally with Kinokiln's video_assemble tool - clips, stills and title cards in order with cuts or transitions, voice-over, background music (auto-levelled and ducked), burned-in captions and text. Use when the user wants a finished ad, reel, TikTok, UGC video, product video, slideshow, trailer or explainer, to join or trim clips, add a voice-over, music, captions, subtitles, titles or a call to action to a video, or to reframe a video to 9:16, 1:1 or 16:9.
+description: Edit and assemble finished videos locally with Kinokiln's video_assemble tool - clips, stills and title cards in order with cuts or transitions, voice-over, background music (auto-levelled and ducked), burned-in captions and text, kept as drafts (projects) that can be revised and re-rendered with every version saved. Use when the user wants a finished ad, reel, TikTok, UGC video, product video, slideshow, trailer or explainer, to join or trim clips, add a voice-over, music, captions, subtitles, titles or a call to action to a video, to reframe a video to 9:16, 1:1 or 16:9, or to change, revise, go back to an earlier version of, or continue an edit made before.
 ---
 
 # Editing with Kinokiln
@@ -122,12 +122,38 @@ and burns in the words. Transcription runs automatically and only once per file.
    2-3 key moments as clips with `video_generate` (each clip takes minutes). Stills with
    motion fill the rest cheaply.
 4. Make the music: `music_generate`, instrumental, as long as the video.
-5. Run `video_assemble` with `captions` and a closing text, then read the warnings and the
-   contact sheet, and fix anything wrong.
+5. Run `video_assemble` with `project` (a short name for the edit), `captions` and a
+   closing text, then read the warnings and the contact sheet, and fix anything wrong.
 6. Give the user the gallery link to watch and listen.
 
-To change an edit, call `assets_get` on the result. Its `job_params.timeline` is the
-timeline that was rendered: change it and run `video_assemble` again. Re-renders are cheap.
+## Drafts: revising an edit
+
+Give any edit worth revising a `project` name. The timeline is saved under it, and every
+render becomes a numbered version (`project_version` in the result, titled
+"<title> v<n>", tagged `project:<id>` so the gallery shows them together).
+
+- **Change it** with `video_assemble(project="coffee-ad", patch=[...])`: JSON Patch
+  operations on the saved timeline, then a new render. Only the change is sent:
+  - swap a shot: `{"op": "replace", "path": "/clips/2/asset", "value": "a_..."}`
+  - trim: `{"op": "add", "path": "/clips/0/out_s", "value": 3.5}` (`add` sets a field
+    whether or not it is there; `replace` needs it to exist)
+  - insert a clip before the third: `{"op": "add", "path": "/clips/2", "value": {...}}`;
+    append with `/clips/-`
+  - drop the music: `{"op": "remove", "path": "/audio/1"}`
+  - new call to action: `{"op": "replace", "path": "/texts/0/text", "value": "Shop now"}`
+  Paths count from 0. Operations apply in order, so after a remove the later items move
+  up. If any operation or the resulting timeline is wrong, nothing is saved.
+- **See it** with `projects_list(id)`: the saved timeline (write patches against this,
+  not from memory), every version with its video, and the latest render's contact sheet.
+  `projects_list()` lists all drafts; look there when the user refers to an earlier edit.
+- **Re-render as it is** with `video_assemble(project=...)` and nothing else (after a new
+  voice-over replaced a file, say). A full `timeline` replaces the saved one.
+- **Go back** with `project_update(id, revert_to=n)`, then `video_assemble(project=id)`.
+  Keep `notes` on the project for what the user asked for and what is left to do.
+- `project_update(id, delete=true)` removes the draft; its renders stay in the library.
+
+Without a project, `assets_get` on a result still gives the rendered timeline in
+`job_params.timeline`.
 
 ## Limits
 

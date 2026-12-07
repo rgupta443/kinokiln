@@ -146,6 +146,8 @@ pub fn job_summary(j: &Job, base: &str) -> Value {
         "audio_in_s",
         "audio_out_s",
         "lipsync_note",
+        "project",
+        "project_version",
     ] {
         if let Some(v) = j.params.get(k) {
             o.insert(k.into(), v.clone());
