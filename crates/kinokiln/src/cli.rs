@@ -250,9 +250,37 @@ async fn doctor(paths: &Paths) -> anyhow::Result<()> {
         None => println!("     daemon not running (starts automatically on first use)"),
     }
     println!(
-        "     memory budget {:.0} GB, idle unload after {} s",
-        cfg.memory_budget_gb, cfg.idle_ttl_s
+        "     memory: up to {:.0} GB for models, {:.0} GB kept free for other apps, idle unload \
+         after {} s ({} s under memory pressure)",
+        cfg.memory_budget_gb, cfg.memory_reserve_gb, cfg.idle_ttl_s, cfg.pressure_idle_ttl_s
     );
+    if let Some(m) = crate::sysmem::Probe::system(&crate::sysmem::Os) {
+        let budget = crate::daemon::memory::budget_gb(&cfg, Some(&m), 0.0);
+        println!(
+            "     this Mac: {:.1} GB unified memory ({:.0} GiB), {:.1} GB available now, pressure \
+             {}, {:.1} GB swap in use",
+            m.total_gb,
+            m.total_gb * 1e9 / (1u64 << 30) as f64,
+            m.available_gb,
+            m.pressure.as_str(),
+            m.swap_used_gb
+        );
+        if let Ok(reg) = Registry::load(&paths.manifests_dir()) {
+            let tight: Vec<String> = reg
+                .all()
+                .iter()
+                .filter(|s| !s.hidden && reg.is_installed(s, paths) && s.peak_memory_gb > budget)
+                .map(|s| format!("{} (~{:.0} GB)", s.id, s.peak_memory_gb))
+                .collect();
+            if !tight.is_empty() {
+                println!(
+                    "note right now only {budget:.1} GB can be used without squeezing other apps; \
+                     these will run under memory pressure until some are closed: {}",
+                    tight.join(", ")
+                );
+            }
+        }
+    }
     if problems > 0 {
         bail!("{problems} problem(s) found");
     }

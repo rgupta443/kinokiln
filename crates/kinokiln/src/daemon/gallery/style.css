@@ -76,6 +76,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
   white-space: nowrap;
 }
 .chip b { color: var(--ink); font-weight: 600; }
+.chip.pressure-warn b { color: var(--warn); }
+.chip.pressure-critical b { color: var(--bad); }
 
 .layout { display: grid; grid-template-columns: 320px 1fr; min-height: calc(100vh - 53px); }
 @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } .jobs { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; } }

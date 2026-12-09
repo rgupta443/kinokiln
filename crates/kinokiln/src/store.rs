@@ -394,6 +394,18 @@ impl Store {
         Ok(())
     }
 
+    /// The highest peak memory among an engine's last 20 successful jobs: what the runner
+    /// should expect the next one to need. Installs are left out (converting weights
+    /// needs far more than generating).
+    pub fn recent_peak_gb(&self, engine: &str) -> anyhow::Result<Option<f64>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT MAX(peak_memory_gb) FROM (SELECT peak_memory_gb FROM jobs              WHERE engine = ?1 AND status = 'succeeded' AND kind != 'engine.pull'              AND peak_memory_gb IS NOT NULL ORDER BY finished_at DESC LIMIT 20)",
+            params![engine],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Cancel a job that has not started. Returns false if it is no longer queued.
     pub fn cancel_queued(&self, id: &str) -> anyhow::Result<bool> {
         let conn = self.conn.lock().unwrap();
@@ -824,6 +836,26 @@ mod tests {
         assert_eq!(got.status, JobStatus::Succeeded);
         assert_eq!(got.progress, 1.0);
         assert_eq!(got.peak_memory_gb, Some(1.5));
+    }
+
+    #[test]
+    fn recent_peak_is_the_highest_of_an_engines_successful_generations() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(s.recent_peak_gb("fake").unwrap(), None);
+        let finish = |engine: &str, kind: &str, status: JobStatus, peak: Option<f64>| {
+            let mut j = job(engine, 0, 1.0);
+            j.kind = kind.into();
+            s.insert_job(&j).unwrap();
+            s.finish_job(&j.id, status, None, Some(1.0), peak).unwrap();
+        };
+        finish("fake", "image.generate", JobStatus::Succeeded, Some(11.5));
+        finish("fake", "image.generate", JobStatus::Succeeded, Some(13.0));
+        finish("fake", "image.generate", JobStatus::Succeeded, None);
+        // Not this engine's generations: an install, a failure, another engine.
+        finish("fake", "engine.pull", JobStatus::Succeeded, Some(30.0));
+        finish("fake", "image.generate", JobStatus::Failed, Some(40.0));
+        finish("other", "image.generate", JobStatus::Succeeded, Some(50.0));
+        assert_eq!(s.recent_peak_gb("fake").unwrap(), Some(13.0));
     }
 
     #[test]

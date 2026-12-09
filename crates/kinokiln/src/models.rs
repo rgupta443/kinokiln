@@ -171,7 +171,11 @@ pub struct NewInput {
 pub struct LoadedEngine {
     pub engine: String,
     pub pid: Option<u32>,
+    /// What the worker holds right now (measured; its estimate if macOS will not say).
     pub memory_gb: f64,
+    /// The most it is expected to need while running a job.
+    #[serde(default)]
+    pub peak_gb: f64,
     pub busy: bool,
     pub idle_s: f64,
 }
@@ -186,8 +190,20 @@ pub struct Status {
     pub queued: usize,
     pub running: Option<String>,
     pub loaded: Vec<LoadedEngine>,
+    /// What the loaded workers hold together.
     pub memory_used_gb: f64,
+    /// What they may hold right now: what macOS has available beyond the reserve, up to
+    /// `memory_limit_gb`.
     pub memory_budget_gb: f64,
+    /// The configured ceiling (`memory_budget_gb` in config.toml).
+    #[serde(default)]
+    pub memory_limit_gb: f64,
+    /// Kept available for macOS and other apps.
+    #[serde(default)]
+    pub memory_reserve_gb: f64,
+    /// macOS's own readings: total, available, pressure, swap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<crate::sysmem::SystemMemory>,
     pub allow_noncommercial: bool,
     /// Where model downloads get a Hugging Face token from (never the token itself).
     pub hf_token: String,

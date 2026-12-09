@@ -3,6 +3,7 @@
 mod api;
 mod assemble;
 pub mod characters;
+pub mod memory;
 pub mod projects;
 pub mod protocol;
 mod runner;
@@ -25,6 +26,7 @@ use crate::models::{Asset, DaemonInfo, Event, LoadedEngine};
 use crate::paths::Paths;
 use crate::presets::PresetStore;
 use crate::store::Store;
+use crate::sysmem::{self, Probe};
 use crate::util::{now, random_token};
 pub use runner::Control;
 
@@ -50,6 +52,8 @@ pub struct Shared {
     pub port: u16,
     pub started: Instant,
     pub shutdown: watch::Sender<bool>,
+    /// Memory readings (macOS; scripted in tests).
+    pub mem: Arc<dyn Probe>,
 }
 
 impl Shared {
@@ -137,6 +141,16 @@ impl DaemonHandle {
 /// Start the daemon: lock, open the database, bind, write `run/daemon.json`, spawn the
 /// runner and the HTTP server.
 pub async fn start(paths: Paths, cfg: Config) -> anyhow::Result<DaemonHandle> {
+    start_with(paths, cfg, Arc::new(sysmem::Os)).await
+}
+
+/// [`start`] with a given source of memory readings, so tests can script low memory and
+/// memory pressure.
+pub async fn start_with(
+    paths: Paths,
+    cfg: Config,
+    mem: Arc<dyn Probe>,
+) -> anyhow::Result<DaemonHandle> {
     paths.ensure()?;
     let lock = File::create(paths.daemon_lock())?;
     // A previous daemon may still be exiting (unloading workers); give it a moment.
@@ -184,6 +198,7 @@ pub async fn start(paths: Paths, cfg: Config) -> anyhow::Result<DaemonHandle> {
         port,
         started: Instant::now(),
         shutdown,
+        mem,
     });
 
     let info = DaemonInfo {

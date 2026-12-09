@@ -16,6 +16,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+from kinokiln_worker import memory
 from kinokiln_worker.base import Cancelled, Engine, Input, LoadContext, RunContext
 from kinokiln_worker.protocol import Channel
 
@@ -96,6 +97,7 @@ class Worker:
             self.cancel.clear()
         ctx = RunContext(job_id, out_dir, self.channel, self.cancel)
         inputs = [Input(Path(i["path"]), i["role"]) for i in msg.get("inputs", [])]
+        memory.configure()  # the engine may only import MLX on its first job
         reset_peak_memory()
         started = time.monotonic()
         try:
@@ -119,6 +121,8 @@ class Worker:
         finally:
             with self._lock:
                 self.current_job = None
+            # An idle worker should hold its weights, not the buffers of the last job.
+            memory.release()
 
 
 def main(proto_fd: int, argv: list[str] | None = None) -> int:
@@ -135,12 +139,15 @@ def main(proto_fd: int, argv: list[str] | None = None) -> int:
         started = time.monotonic()
         engine = load_engine(manifest)
         engine.load(LoadContext(args.engine, manifest, channel))
+        memory.configure()
     except Exception as e:
         traceback.print_exc()
         channel.send("error", job_id=None, message=f"{type(e).__name__}: {e}", cancelled=False)
         return 1
 
-    channel.send("ready", load_s=time.monotonic() - started, memory_gb=round(peak_memory_gb(), 3))
+    load_s, loaded_gb = time.monotonic() - started, round(peak_memory_gb(), 3)
+    memory.release()
+    channel.send("ready", load_s=load_s, memory_gb=loaded_gb)
     worker = Worker(engine, channel)
     threading.Thread(target=worker.read_commands, daemon=True, name="commands").start()
     worker.serve()

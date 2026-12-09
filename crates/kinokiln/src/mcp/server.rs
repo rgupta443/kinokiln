@@ -617,7 +617,8 @@ macro_rules! try_tool {
 #[tool_router]
 impl KinokilnMcp {
     #[tool(
-        description = "Daemon status: queue, loaded engines, memory use vs budget, gallery URL."
+        description = "Daemon status: queue, loaded engines, memory use vs budget, this Mac's \
+        available memory and memory pressure, gallery URL."
     )]
     async fn status(&self) -> ToolResult {
         let v = try_tool!(self.call("GET", "/api/status", None).await);

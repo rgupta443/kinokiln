@@ -7,8 +7,9 @@ features = ["voice_presets", "voice_design", "voice_clone"]
 license = "Apache-2.0"
 license_url = "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 commercial_ok = true
-# Measured on the M4 Max: 4.15 GB peak; an 8 s line takes about 4 s after a 12 s first load.
-peak_memory_gb = 5.0
+# Measured on the M4 Max (whole-process footprint): 4.9-5.5 GB peak, 3.5 GB held idle; an
+# 8 s line takes about 4 s after a 12 s first load.
+peak_memory_gb = 5.5
 priority = 10
 impl = "kinokiln_worker.engines.qwen3_tts:Qwen3TtsEngine"
 notes = "Speech in 10 languages. Pick a preset voice (with an optional delivery style), describe a new voice (voice_description), or clone one from a 5-15 s sample. Outputs 24 kHz mono WAV."

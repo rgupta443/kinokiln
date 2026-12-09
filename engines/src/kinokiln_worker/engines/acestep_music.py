@@ -6,18 +6,25 @@ transformers 4.x. On Apple Silicon the diffusion transformer runs on MLX and the
 language model (which plans structure, tempo and key before the audio is drawn) uses the
 MLX backend; the rest is PyTorch on the GPU (MPS).
 
+ACE-Step loads the whole PyTorch model and then builds the MLX decoder from it, leaving
+two copies of the decoder on the GPU. The PyTorch one (6.3 GB) is only its fallback for an
+MLX failure, so it is dropped after loading; if a generation ever fails without it, the
+model is reloaded with it and the job retried.
+
 Weights: ``ACE-Step/Ace-Step1.5`` (turbo DiT, VAE, Qwen3 text embedder, 1.7B LM, about
 10 GB) in ``~/Kinokiln/models/acestep/checkpoints``.
 """
 
 from __future__ import annotations
 
+import gc
 import os
 import shutil
 import time
 from pathlib import Path
 from typing import Any
 
+from kinokiln_worker import memory
 from kinokiln_worker.audio import fit_length, trim_trailing_silence
 from kinokiln_worker.base import Engine, Input, LoadContext, Output, RunContext
 from kinokiln_worker.download import is_complete, models_dir, pull_repos
@@ -25,6 +32,19 @@ from kinokiln_worker.download import is_complete, models_dir, pull_repos
 
 def _checkpoints() -> Path:
     return models_dir("acestep", "checkpoints")
+
+
+def _drop_torch_decoder(dit: Any) -> bool:
+    """Free the PyTorch decoder when the MLX one is doing the work. True if it was dropped."""
+    if not getattr(dit, "use_mlx_dit", False) or getattr(dit, "mlx_decoder", None) is None:
+        return False
+    model = getattr(dit, "model", None)
+    if getattr(model, "decoder", None) is None:
+        return False
+    model.decoder = None
+    gc.collect()
+    memory.release()
+    return True
 
 
 class AceStepEngine(Engine):
@@ -36,12 +56,14 @@ class AceStepEngine(Engine):
         self.lm_model: str = cfg.get("lm", "acestep-5Hz-lm-1.7B")
         self.dit = None
         self.llm = None
+        # True while the PyTorch copy of the decoder has been dropped.
+        self.trimmed = False
 
     def load(self, ctx: LoadContext) -> None:
         if is_complete(_checkpoints()):
             self._open(ctx)
 
-    def _open(self, ctx: LoadContext | RunContext | None = None) -> None:
+    def _open(self, ctx: LoadContext | RunContext | None = None, keep_torch_decoder: bool = False) -> None:
         # Everything is local; ACE-Step must not try to fetch or "sync" from the network.
         os.environ["ACESTEP_CHECKPOINTS_DIR"] = str(_checkpoints())
         os.environ.setdefault("ACESTEP_LM_BACKEND", "mlx")
@@ -71,7 +93,13 @@ class AceStepEngine(Engine):
         )
         if not ok:
             raise RuntimeError(f"ACE-Step language model failed to load: {msg}")
+        self.trimmed = not keep_torch_decoder and _drop_torch_decoder(dit)
         self.dit, self.llm = dit, llm
+
+    def _reopen_with_torch_decoder(self, ctx: RunContext) -> None:
+        self.dit = self.llm = None
+        memory.release()
+        self._open(ctx, keep_torch_decoder=True)
 
     def run(self, task: str, params: dict[str, Any], inputs: list[Input], ctx: RunContext) -> list[Output]:
         if task == "pull":
@@ -119,8 +147,24 @@ class AceStepEngine(Engine):
         save_dir.mkdir(exist_ok=True)
         started = time.monotonic()
         ctx.progress(0.02, 1.0, "planning the song")
-        result = generate_music(self.dit, self.llm, gp, cfg, save_dir=str(save_dir), progress=progress)
+
+        def generate():
+            return generate_music(self.dit, self.llm, gp, cfg, save_dir=str(save_dir), progress=progress)
+
+        try:
+            result = generate()
+        except Exception as e:
+            if not self.trimmed or ctx.cancelled:
+                raise
+            result = None
+            ctx.log(f"generation failed without the PyTorch decoder ({type(e).__name__}: {e})")
         ctx.check_cancelled()  # ACE-Step may have caught the cancel and returned an error
+        if self.trimmed and (result is None or not result.success or not result.audios):
+            # The MLX decoder failed and its PyTorch fallback is gone: bring it back.
+            ctx.log("reloading ACE-Step with the PyTorch decoder and retrying")
+            self._reopen_with_torch_decoder(ctx)
+            result = generate()
+            ctx.check_cancelled()
         if not result.success or not result.audios:
             raise RuntimeError(f"ACE-Step failed: {result.error or result.status_message}")
 

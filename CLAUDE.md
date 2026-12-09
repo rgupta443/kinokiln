@@ -36,7 +36,12 @@ interface through the `kinokiln` MCP server.
 ## Layout
 
 - `crates/kinokiln/` - the Rust binary: daemon (`serve`), MCP server (`mcp`), CLI.
-  - `daemon/runner.rs` - queue, worker supervision, memory budget, cancel.
+  - `daemon/runner.rs` - queue, worker supervision, cancel; makes room before each job
+    and gives idle models back under memory pressure.
+  - `daemon/memory.rs` - the memory policy (budget from what macOS has available, which
+    workers to unload, idle TTL under pressure). Pure functions, unit tested.
+  - `sysmem.rs` - readings from macOS: available memory, pressure level, a process's
+    real footprint (`Probe`; `Scripted` in tests).
   - `daemon/submit.rs` - request -> job (engine choice, licence gating, params, seed).
   - `daemon/characters.rs` - saving characters; turning them into references + prompt text.
   - `daemon/projects.rs` - drafts: saved assembly timelines, JSON Patch edits, versions.
@@ -59,12 +64,16 @@ interface through the `kinokiln` MCP server.
 ## Adding an engine
 
 1. Write `engines/manifest/<id>.toml` (tasks, features, licence, `commercial_ok`,
-   `peak_memory_gb` (measure it; the scheduler budgets with it), weights, defaults,
-   `impl = "module:Class"`, and optionally `idle_ttl_s` for engines that hold a lot of
-   memory but reload quickly).
+   `peak_memory_gb` (the worker's footprint during a job, as a job's `peak_memory_gb`
+   reports it; the scheduler budgets with it and raises it to what recent jobs used),
+   weights, defaults, `impl = "module:Class"`, and optionally `idle_ttl_s` for engines
+   that hold a lot of memory but reload quickly, or `mlx_cache_gb` if the engine is
+   measurably slower with the global MLX cache cap).
 2. Implement the class in `engines/src/kinokiln_worker/engines/` subclassing
    `kinokiln_worker.base.Engine`; call `ctx.progress(step, total, stage)` between steps
    (it raises `Cancelled` when the job is cancelled) and write outputs into `ctx.out_dir`.
+   The worker loop returns cached MLX and MPS buffers to macOS after every job
+   (`kinokiln_worker/memory.py`); engines do not need to.
 3. Add its Python dependencies to `engines/pyproject.toml` and run `uv lock`. If they
    conflict with the shared environment, create `engines/envs/<name>/pyproject.toml`
    instead (dependencies only; `kinokiln_worker` is put on its `PYTHONPATH`) and set

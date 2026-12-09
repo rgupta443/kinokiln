@@ -4,6 +4,7 @@
 //! Needs the worker environment (`kinokiln setup`, i.e. `uv sync` in `engines/`); the
 //! daemon creates it on first use if missing.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rmcp::ServiceExt;
@@ -14,6 +15,7 @@ use kinokiln::config::Config;
 use kinokiln::daemon::{self, DaemonHandle};
 use kinokiln::mcp::KinokilnMcp;
 use kinokiln::paths::{Paths, repo_root};
+use kinokiln::sysmem::{self, Pressure, SystemMemory};
 
 struct Env {
     _home: tempfile::TempDir,
@@ -23,14 +25,19 @@ struct Env {
 }
 
 async fn env() -> Env {
-    let home = tempfile::tempdir().unwrap();
-    let paths = Paths::new(home.path(), repo_root());
     let cfg = Config {
         port: 0,
         cancel_grace_s: 2,
         ..Config::default()
     };
-    let daemon = daemon::start(paths.clone(), cfg).await.unwrap();
+    env_with(cfg, Arc::new(sysmem::Os)).await
+}
+
+/// A daemon with its own config and source of memory readings.
+async fn env_with(cfg: Config, mem: Arc<dyn sysmem::Probe>) -> Env {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::new(home.path(), repo_root());
+    let daemon = daemon::start_with(paths.clone(), cfg, mem).await.unwrap();
     let client = DaemonClient::connect(&paths, false).await.unwrap();
     Env {
         _home: home,
@@ -140,6 +147,164 @@ async fn generate_ingests_asset_with_thumbs_and_sidecar() {
         .await
         .unwrap();
     assert_eq!(detail["job_params"]["seed"], 5);
+    e.daemon.stop().await.unwrap();
+}
+
+fn memory(available_gb: f64, pressure: Pressure) -> SystemMemory {
+    SystemMemory {
+        total_gb: 36.0,
+        available_gb,
+        pressure,
+        swap_used_gb: 0.0,
+    }
+}
+
+fn speech(text: &str) -> Value {
+    json!({ "kind": "audio.speech", "engine": "fake-audio", "params": { "text": text } })
+}
+
+async fn loaded(c: &DaemonClient) -> Vec<String> {
+    let st = c.get_value("/api/status").await.unwrap();
+    let mut ids: Vec<String> = st["loaded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["engine"].as_str().unwrap().to_string())
+        .collect();
+    ids.sort();
+    ids
+}
+
+async fn wait_loaded(c: &DaemonClient, want: &[&str], timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let got = loaded(c).await;
+        if got == want {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "loaded engines are {got:?}, expected {want:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn models_share_memory_only_while_the_mac_has_it_to_spare() {
+    // The scripted probe gives no footprints, so each worker counts as holding its
+    // manifest estimate: fake 0.2 GB, fake-audio 0.1 GB.
+    let probe = Arc::new(sysmem::Scripted::new(memory(30.0, Pressure::Normal)));
+    let cfg = Config {
+        port: 0,
+        memory_budget_gb: 26.0,
+        memory_reserve_gb: 0.15,
+        ..Config::default()
+    };
+    let e = env_with(cfg, probe.clone()).await;
+    let done = Duration::from_secs(60);
+
+    // Plenty available: both engines stay loaded side by side.
+    let id = submit(&e.client, fake("first", json!({}))).await;
+    wait_status(&e.client, &id, &["succeeded"], done).await;
+    let id = submit(&e.client, speech("Hello.")).await;
+    let j = wait_status(&e.client, &id, &["succeeded", "failed"], done).await;
+    assert_eq!(j["status"], "succeeded", "{j}");
+    assert_eq!(loaded(&e.client).await, ["fake", "fake-audio"]);
+    let st = e.client.get_value("/api/status").await.unwrap();
+    assert_eq!(st["system"]["pressure"], "normal");
+    assert_eq!(st["system"]["available_gb"], 30.0);
+    assert_eq!(st["memory_limit_gb"], 26.0);
+    assert_eq!(st["memory_budget_gb"], 26.0);
+    assert_eq!(st["memory_used_gb"], 0.3);
+
+    // Other apps took the memory. The budget is now what the workers hold less the
+    // reserve, so the next image job unloads the engine it does not need (0.1 + 0.2 GB
+    // does not fit in 0.15 GB), then runs anyway although it does not fit alone either.
+    probe.set(memory(0.0, Pressure::Normal));
+    let st = e.client.get_value("/api/status").await.unwrap();
+    assert!(st["memory_budget_gb"].as_f64().unwrap() < 0.3, "{st}");
+    let id = submit(&e.client, fake("tight", json!({}))).await;
+    let j = wait_status(&e.client, &id, &["succeeded", "failed"], done).await;
+    assert_eq!(j["status"], "succeeded", "{j}");
+    assert!(j["load_s"].is_null(), "its own worker stays warm: {j}");
+    assert_eq!(loaded(&e.client).await, ["fake"]);
+    e.daemon.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_pressure_gives_idle_models_back_early() {
+    let probe = Arc::new(sysmem::Scripted::new(memory(30.0, Pressure::Normal)));
+    let cfg = Config {
+        port: 0,
+        idle_ttl_s: 600,
+        pressure_idle_ttl_s: 1,
+        ..Config::default()
+    };
+    let e = env_with(cfg, probe.clone()).await;
+    let done = Duration::from_secs(60);
+    // Longer than the runner's idle poll (5 s) plus the pressure TTL.
+    let soon = Duration::from_secs(12);
+
+    let id = submit(&e.client, fake("one", json!({}))).await;
+    wait_status(&e.client, &id, &["succeeded"], done).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(loaded(&e.client).await, ["fake"], "no pressure: stays warm");
+
+    // macOS starts compressing: the idle worker goes after the short TTL, not 10 minutes.
+    probe.set(memory(30.0, Pressure::Warn));
+    wait_loaded(&e.client, &[], soon).await;
+
+    // Under pressure a job still runs, and back-to-back jobs keep their worker.
+    let a = submit(
+        &e.client,
+        fake("a", json!({ "steps": 15, "step_delay": 0.1 })),
+    )
+    .await;
+    let b = submit(&e.client, fake("b", json!({}))).await;
+    wait_status(&e.client, &a, &["succeeded"], done).await;
+    let jb = wait_status(&e.client, &b, &["succeeded"], done).await;
+    assert!(
+        jb["load_s"].is_null(),
+        "the queued job reuses the worker: {jb}"
+    );
+
+    // At critical pressure idle workers go at the next poll.
+    probe.set(memory(30.0, Pressure::Critical));
+    wait_loaded(&e.client, &[], soon).await;
+    e.daemon.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_under_pressure_unloads_the_engines_it_is_not_using() {
+    let probe = Arc::new(sysmem::Scripted::new(memory(30.0, Pressure::Normal)));
+    let cfg = Config {
+        port: 0,
+        // Long enough that only the running job's pressure check can unload anything.
+        pressure_idle_ttl_s: 600,
+        ..Config::default()
+    };
+    let e = env_with(cfg, probe.clone()).await;
+    let done = Duration::from_secs(60);
+
+    let id = submit(&e.client, speech("Stay loaded.")).await;
+    wait_status(&e.client, &id, &["succeeded"], done).await;
+    assert_eq!(loaded(&e.client).await, ["fake-audio"]);
+
+    probe.set(memory(30.0, Pressure::Warn));
+    let slow = submit(
+        &e.client,
+        fake("slow", json!({ "steps": 80, "step_delay": 0.1 })),
+    )
+    .await;
+    wait_status(&e.client, &slow, &["running"], done).await;
+    wait_loaded(&e.client, &["fake"], Duration::from_secs(6)).await;
+    assert_eq!(job(&e.client, &slow).await["status"], "running");
+    e.client
+        .post_value(&format!("/api/jobs/{slow}/cancel"), &json!({}))
+        .await
+        .unwrap();
+    wait_status(&e.client, &slow, &["cancelled"], done).await;
     e.daemon.stop().await.unwrap();
 }
 

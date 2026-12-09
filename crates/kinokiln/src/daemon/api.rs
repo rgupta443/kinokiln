@@ -108,6 +108,10 @@ async fn healthz(State(s): State<AppState>) -> Json<Value> {
 
 async fn status(State(s): State<AppState>) -> ApiResult<Status> {
     let rt = s.runtime.read().unwrap();
+    // fold from +0.0: an empty f64 sum is -0.0, which prints as "-0".
+    let held = rt.loaded.iter().fold(0.0, |acc, l| acc + l.memory_gb);
+    let system = s.mem.system();
+    let round = |gb: f64| (gb * 10.0).round() / 10.0;
     Ok(Json(Status {
         version: crate::BUILD.into(),
         pid: std::process::id(),
@@ -116,10 +120,17 @@ async fn status(State(s): State<AppState>) -> ApiResult<Status> {
         uptime_s: s.started.elapsed().as_secs_f64(),
         queued: s.store.count_queued()?,
         running: rt.running.clone(),
-        // fold from +0.0: an empty f64 sum is -0.0, which prints as "-0".
-        memory_used_gb: rt.loaded.iter().fold(0.0, |acc, l| acc + l.memory_gb),
+        memory_used_gb: round(held),
         loaded: rt.loaded.clone(),
-        memory_budget_gb: s.cfg.memory_budget_gb,
+        memory_budget_gb: round(super::memory::budget_gb(&s.cfg, system.as_ref(), held)),
+        memory_limit_gb: s.cfg.memory_budget_gb,
+        memory_reserve_gb: s.cfg.memory_reserve_gb,
+        system: system.map(|m| crate::sysmem::SystemMemory {
+            total_gb: round(m.total_gb),
+            available_gb: round(m.available_gb),
+            swap_used_gb: round(m.swap_used_gb),
+            ..m
+        }),
         allow_noncommercial: s.cfg.allow_noncommercial,
         hf_token: crate::paths::HfToken::detect().describe(),
     }))

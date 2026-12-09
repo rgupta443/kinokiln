@@ -1,8 +1,10 @@
 //! The runner: one task that owns every engine worker and runs GPU jobs one at a time.
 //!
 //! - Picks the next job (priority, then an engine that is already loaded, then age).
-//! - Keeps workers warm between jobs, evicts least-recently-used ones to stay inside the
-//!   memory budget, and shuts down workers idle for longer than the TTL.
+//! - Keeps workers warm between jobs, and shuts down workers idle for longer than the TTL.
+//! - Keeps memory free for the rest of the Mac (see `memory`): before each job it unloads
+//!   least-recently-used workers until the job fits in what macOS has available beyond
+//!   the reserve, and under memory pressure it gives idle models back early.
 //! - Cancel is cooperative first (the worker checks between steps), then the worker's
 //!   whole process group is killed after a grace period.
 //! - A worker that dies mid-job fails only that job; the next job gets a fresh worker.
@@ -18,14 +20,17 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::mpsc;
 
-use super::Shared;
 use super::protocol::{FromWorker, ToWorker, WorkerInput};
+use super::{Shared, memory};
 use crate::engines::EngineSpec;
 use crate::library::Provenance;
 use crate::models::{Job, JobStatus, LoadedEngine};
+use crate::sysmem::Pressure;
 
 const STDERR_TAIL: usize = 40;
-const IDLE_POLL: Duration = Duration::from_secs(10);
+const IDLE_POLL: Duration = Duration::from_secs(5);
+/// How often a running job's memory is sampled and memory pressure is checked.
+const MEMORY_TICK: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub enum Control {
@@ -45,7 +50,9 @@ struct Worker {
     last_used: Instant,
     /// This engine's idle TTL, when its manifest overrides the global one.
     idle_ttl: Option<Duration>,
-    memory_gb: f64,
+    /// The most this worker is expected to need during a job: the manifest's estimate,
+    /// raised by what its jobs were seen to use.
+    peak_gb: f64,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
 }
 
@@ -117,13 +124,19 @@ impl Runner {
 
     pub async fn run(mut self) {
         loop {
-            self.reap_idle().await;
+            let loaded: Vec<String> = self.workers.keys().cloned().collect();
+            let next = self.shared.store.next_queued(&loaded);
+            // The worker the next job needs is not idle, however long it has waited.
+            let wanted = match &next {
+                Ok(Some(job)) => job.engine.clone(),
+                _ => None,
+            };
+            self.reap_idle(wanted.as_deref()).await;
             self.publish(None);
             if self.shutting_down {
                 break;
             }
-            let loaded: Vec<String> = self.workers.keys().cloned().collect();
-            match self.shared.store.next_queued(&loaded) {
+            match next {
                 Ok(Some(job)) => self.run_job(job).await,
                 Ok(None) => {
                     tokio::select! {
@@ -156,16 +169,34 @@ impl Runner {
             .map(|w| LoadedEngine {
                 engine: w.engine.clone(),
                 pid: w.pid,
-                memory_gb: w.memory_gb,
+                memory_gb: self.held_gb(w),
+                peak_gb: w.peak_gb,
                 busy: running.is_some() && rt.running_engine.as_deref() == Some(&w.engine),
                 idle_s: w.last_used.elapsed().as_secs_f64(),
             })
             .collect();
     }
 
-    /// Drop workers that died while idle, and shut down those idle past the TTL.
-    async fn reap_idle(&mut self) {
-        let ttl = Duration::from_secs(self.shared.cfg.idle_ttl_s);
+    /// What a worker holds right now: its measured footprint, or its expected peak when
+    /// macOS will not say.
+    fn held_gb(&self, w: &Worker) -> f64 {
+        w.pid
+            .and_then(|pid| self.shared.mem.footprint(pid))
+            .map_or(w.peak_gb, |f| f.now_gb)
+    }
+
+    fn pressure(&self) -> Pressure {
+        self.shared
+            .mem
+            .system()
+            .map(|s| s.pressure)
+            .unwrap_or_default()
+    }
+
+    /// Drop workers that died while idle, and shut down those idle past the TTL (which
+    /// shortens while macOS is under memory pressure), except the one about to be used.
+    async fn reap_idle(&mut self, wanted: Option<&str>) {
+        let pressure = self.pressure();
         let mut to_stop = Vec::new();
         for (id, w) in self.workers.iter_mut() {
             loop {
@@ -182,13 +213,15 @@ impl Runner {
                     }
                 }
             }
-            if w.last_used.elapsed() > w.idle_ttl.unwrap_or(ttl).min(ttl) {
+            let ttl = memory::idle_ttl(&self.shared.cfg, w.idle_ttl, pressure);
+            let expired = w.last_used.elapsed() >= ttl && wanted != Some(id.as_str());
+            if expired && !to_stop.iter().any(|(i, _)| i == id) {
                 to_stop.push((id.clone(), true));
             }
         }
         for (id, graceful) in to_stop {
             if let Some(w) = self.workers.remove(&id) {
-                tracing::info!(engine = %id, "unloading worker");
+                tracing::info!(engine = %id, pressure = pressure.as_str(), "unloading worker");
                 if graceful {
                     w.shutdown().await
                 } else {
@@ -258,6 +291,9 @@ impl Runner {
                 }
             }
         }
+        // Also when the engine is already loaded: running takes it from what it holds idle
+        // to its peak, and what the rest of the Mac uses has changed since it loaded.
+        self.make_room(&spec).await;
         let fresh = !self.workers.contains_key(&spec.id);
         let load_started = Instant::now();
         match self.ensure_worker(&spec, &job.id).await {
@@ -309,12 +345,11 @@ impl Runner {
         self.shared.emit_job(job_id);
     }
 
-    /// Make sure a worker for `spec` is loaded, evicting others to fit the memory budget.
+    /// Make sure a worker for `spec` is loaded.
     async fn ensure_worker(&mut self, spec: &EngineSpec, job_id: &str) -> LoadOutcome {
         if self.workers.contains_key(&spec.id) {
             return LoadOutcome::Ready;
         }
-        self.evict_for(spec).await;
         self.stage(job_id, 0.0, "starting worker");
         if let Err(e) = self.ensure_env(spec, job_id).await {
             return LoadOutcome::Failed(format!("{e:#}"));
@@ -330,7 +365,7 @@ impl Runner {
                     Some(FromWorker::Ready { load_s, memory_gb }) => {
                         tracing::info!(engine = %spec.id, load_s, "worker ready");
                         if let Some(m) = memory_gb {
-                            worker.memory_gb = worker.memory_gb.max(m);
+                            worker.peak_gb = worker.peak_gb.max(m);
                         }
                         self.workers.insert(spec.id.clone(), worker);
                         return LoadOutcome::Ready;
@@ -369,31 +404,70 @@ impl Runner {
         }
     }
 
-    /// Unload least-recently-used workers until `spec` fits in the budget.
-    async fn evict_for(&mut self, spec: &EngineSpec) {
-        let budget = self.shared.cfg.memory_budget_gb;
-        loop {
-            let used: f64 = self.workers.values().map(|w| w.memory_gb).sum();
-            if used + spec.peak_memory_gb <= budget || self.workers.is_empty() {
-                break;
-            }
-            let lru = self
-                .workers
-                .iter()
-                .min_by_key(|(_, w)| w.last_used)
-                .map(|(id, _)| id.clone())
-                .unwrap();
-            tracing::info!(evict = %lru, for_engine = %spec.id, used, budget, "evicting worker");
-            if let Some(w) = self.workers.remove(&lru) {
+    /// The most a job on `spec` is expected to need: the manifest's estimate, raised by
+    /// what its recent jobs really used (here and in earlier daemon runs).
+    fn expected_peak_gb(&self, spec: &EngineSpec) -> f64 {
+        let learned = self
+            .shared
+            .store
+            .recent_peak_gb(&spec.id)
+            .ok()
+            .flatten()
+            .unwrap_or(0.0);
+        let loaded = self.workers.get(&spec.id).map_or(0.0, |w| w.peak_gb);
+        spec.peak_memory_gb.max(learned).max(loaded)
+    }
+
+    /// Unload least-recently-used workers until a job on `spec` fits in the memory macOS
+    /// has to spare. If it does not fit even alone it runs anyway (slowly, with macOS
+    /// compressing or swapping): refusing would be worse.
+    async fn make_room(&mut self, spec: &EngineSpec) {
+        let peak = self.expected_peak_gb(spec);
+        let sys = self.shared.mem.system();
+        let held: f64 = self.workers.values().map(|w| self.held_gb(w)).sum();
+        let budget = memory::budget_gb(&self.shared.cfg, sys.as_ref(), held);
+        let mut others: Vec<&Worker> = self
+            .workers
+            .values()
+            .filter(|w| w.engine != spec.id)
+            .collect();
+        others.sort_by_key(|w| w.last_used);
+        let others: Vec<(String, f64)> = others
+            .into_iter()
+            .map(|w| (w.engine.clone(), self.held_gb(w)))
+            .collect();
+        for id in memory::evictions(budget, peak, &others) {
+            tracing::info!(evict = %id, for_engine = %spec.id, peak, budget, "unloading to make room");
+            if let Some(w) = self.workers.remove(&id) {
                 w.shutdown().await;
             }
         }
-        if spec.peak_memory_gb > budget {
+        if peak > budget {
             tracing::warn!(
                 engine = %spec.id,
-                "estimated peak {:.1} GB exceeds the {budget:.1} GB budget; loading anyway",
-                spec.peak_memory_gb
+                available = sys.map(|s| s.available_gb),
+                "expects to peak at {peak:.1} GB with {budget:.1} GB to spare; running anyway"
             );
+        }
+    }
+
+    /// While a job runs under memory pressure, unload the workers it is not using: they
+    /// are the cheapest memory to give back, and reload when they are next needed.
+    async fn relieve_pressure(&mut self, running: &str) {
+        if self.workers.len() < 2 || self.pressure() == Pressure::Normal {
+            return;
+        }
+        let idle: Vec<String> = self
+            .workers
+            .keys()
+            .filter(|id| *id != running)
+            .cloned()
+            .collect();
+        for id in idle {
+            tracing::info!(engine = %id, running, "memory pressure: unloading idle worker");
+            if let Some(w) = self.workers.remove(&id) {
+                w.shutdown().await;
+            }
         }
     }
 
@@ -441,7 +515,13 @@ impl Runner {
             .env("KINOKILN_HOME", &paths.home)
             .env("HF_HOME", paths.hf_home())
             .env("PYTHONUNBUFFERED", "1")
-            .env("TOKENIZERS_PARALLELISM", "false");
+            .env("TOKENIZERS_PARALLELISM", "false")
+            .env(
+                "KINOKILN_MLX_CACHE_GB",
+                spec.mlx_cache_gb
+                    .unwrap_or(self.shared.cfg.mlx_cache_gb)
+                    .to_string(),
+            );
         // HF_HOME above moves huggingface_hub's default token location; keep using the
         // user's `hf auth login` token. An HF_TOKEN env var is inherited and wins anyway.
         if let crate::paths::HfToken::File(f) = crate::paths::HfToken::detect() {
@@ -501,7 +581,7 @@ impl Runner {
             rx,
             last_used: Instant::now(),
             idle_ttl: spec.idle_ttl_s.map(Duration::from_secs),
-            memory_gb: spec.peak_memory_gb,
+            peak_gb: spec.peak_memory_gb,
             stderr_tail: tail,
         })
     }
@@ -559,6 +639,13 @@ impl Runner {
         let grace = Duration::from_secs(self.shared.cfg.cancel_grace_s);
         let mut deadline: Option<tokio::time::Instant> = None;
         let mut stop = Stop::Cancelled;
+        let pid = self.workers.get(&spec.id).and_then(|w| w.pid);
+        let footprint = |shared: &Shared| pid.and_then(|p| shared.mem.footprint(p));
+        // The highest footprint seen during this job: the worker's own count leaves out
+        // cached buffers and everything that is not MLX.
+        let mut sampled_gb: f64 = 0.0;
+        let mut tick = tokio::time::interval(MEMORY_TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             let worker = self.workers.get_mut(&spec.id).expect("worker loaded");
             let sleep_until = deadline
@@ -571,8 +658,15 @@ impl Runner {
                         self.stage(&job.id, p, &stage);
                     }
                     Some(FromWorker::Result { outputs, run_s, peak_memory_gb, .. }) => {
+                        if let Some(f) = footprint(&shared) {
+                            sampled_gb = sampled_gb.max(f.now_gb);
+                        }
+                        let peak_memory_gb = match peak_memory_gb {
+                            Some(reported) => Some(reported.max(sampled_gb)),
+                            None => Some(sampled_gb).filter(|gb| *gb > 0.0),
+                        };
                         if let Some(peak) = peak_memory_gb.filter(|_| job.kind != "engine.pull") {
-                            worker.memory_gb = worker.memory_gb.max(peak);
+                            worker.peak_gb = worker.peak_gb.max(peak);
                         }
                         let ingest = self.ingest_outputs(job, spec, outputs);
                         match ingest {
@@ -624,6 +718,13 @@ impl Runner {
                         self.stage(&job.id, job.progress, "cancelling");
                     }
                 },
+                _ = tick.tick() => {
+                    if let Some(f) = footprint(&shared) {
+                        sampled_gb = sampled_gb.max(f.now_gb);
+                    }
+                    self.relieve_pressure(&spec.id).await;
+                    self.publish(Some(&job.id));
+                }
                 _ = tokio::time::sleep_until(sleep_until), if deadline.is_some() => {
                     tracing::warn!(job = %job.id, "worker ignored cancel; killing it");
                     let w = self.workers.remove(&spec.id).unwrap();

@@ -65,21 +65,56 @@ see its renders.
 
 | Engine | Task | Licence | Download | Measured on M4 Max (36 GB) |
 |---|---|---|---|---|
-| `z-image-turbo` (8-bit) | text to image | Apache-2.0 | 32.8 GB | ~50 s per 1024x1024 image (9 steps), 11.8 GB peak |
-| `flux2-klein-4b` (8-bit) | edit, reference images, text to image | Apache-2.0 | 16.0 GB | ~45 s per 1024x1024 edit (4 steps), ~60 s with a reference, 10.1 GB peak |
+| `z-image-turbo` (8-bit) | text to image | Apache-2.0 | 32.8 GB | ~50 s per 1024x1024 image (9 steps), 10.5-12.2 GB peak, 0.5 GB held idle |
+| `flux2-klein-4b` (8-bit) | edit, reference images, text to image | Apache-2.0 | 16.0 GB | ~45 s per 1024x1024 edit (4 steps), ~60 s with a reference, 10-10.5 GB peak (12.8 GB with four input images), 0.4 GB held idle |
 | `seedvr2-3b` (8-bit) | upscale (output capped at ~4.2 MP) | Apache-2.0 | 7.3 GB | ~50 s for 1024 to 2048, 14.7-16.2 GB peak |
 | `birefnet` | background removal (CPU) | MIT | 1.0 GB | ~4 s per image, up to 15 GB RSS; unloads after 30 s idle |
-| `ltx-2-3` (4-bit, distilled) | text/image to video with sound | LTX-2 Community (free under US$10M revenue) | 28.6 GB | 5 s clip: ~135 s at 768x448, ~204 s at 640x768; 8 s talking clip at 640x768: ~5-6 min; 17-19 GB peak |
-| `qwen3-tts` (1.7B, 8-bit) | speech: 9 preset voices, designed voices, cloning | Apache-2.0 | 9.3 GB | 10 s of speech in 1.5-4.3 s (12 s first load), 4.2-4.7 GB peak |
-| `ace-step-1-5` (turbo) | music: instrumentals and songs with lyrics | MIT | 10.1 GB | 30 s of music in 15-30 s (20 s first load), 16-18 GB peak |
+| `ltx-2-3` (4-bit, distilled) | text/image to video with sound | LTX-2 Community (free under US$10M revenue) | 28.6 GB | 5 s clip: ~135 s at 768x448, ~204 s at 640x768; 8 s talking clip at 640x768: ~5-6 min; 17-19 GB peak, 0.3 GB held idle |
+| `qwen3-tts` (1.7B, 8-bit) | speech: 9 preset voices, designed voices, cloning | Apache-2.0 | 9.3 GB | 10 s of speech in 1.5-4.3 s (12 s first load), 4.9-5.5 GB peak, 3.5 GB held idle |
+| `ace-step-1-5` (turbo) | music: instrumentals and songs with lyrics | MIT | 10.1 GB | 30 s of music in 11-14 s (20-28 s first load), 27.5-28.5 GB peak, 19 GB held idle (unloads after 3 min) |
 | `musetalk` (1.5, fp16) | lip-sync existing video to new audio | MIT | 1.9 GB | ~10 frames/s (9 s of 640x768 in 27 s, 3.8 s of 1080x1296 in 13 s), 6.6 GB peak |
 | `whisper-turbo` (large-v3-turbo) | transcription with word timings | MIT | 1.6 GB | 5 s clip in 0.7 s, 2.5 GB peak |
 
-Models load from their saved 8-bit copies in about 2 s. bf16 is slower here (9.8 s per
+Peaks for Z-Image, FLUX.2 klein, Qwen3-TTS and ACE-Step are the worker's whole footprint as
+macOS counts it (what a job's `peak_memory_gb` reports); the others are still MLX's own
+count, which runs a few GB lower. Models load from their saved 8-bit copies in about 2 s. bf16 is slower here (9.8 s per
 Z-Image step, 33.6 GB peak) and 4-bit is slower still, so 8-bit is the default.
 `kinokiln pull <engine>` (or `engines_pull` from Claude Code) installs an engine.
 ACE-Step pins an older `transformers`, so it runs in its own Python environment
 (`engines/envs/acestep`), created when it is first installed.
+
+## Memory
+
+On Apple Silicon the GPU has no memory of its own: model weights and GPU buffers are the
+Mac's unified memory, so a loaded model competes with every other app. (Nothing here uses
+the Neural Engine; MLX and PyTorch run on the GPU.) Kinokiln keeps `memory_reserve_gb` free
+for the rest of the Mac instead of filling a fixed budget:
+
+- **The budget follows the machine.** Before each job the daemon reads what macOS can
+  give without compressing or swapping other apps (free memory plus file cache), and
+  unloads least-recently-used models until the job's expected peak fits beside the
+  reserve. `memory_budget_gb` is only the ceiling.
+- **Measured, not estimated.** A worker counts for its real footprint, GPU buffers
+  included (what Activity Monitor shows), and an engine's expected peak rises to what its
+  recent jobs used.
+- **Idle models hold only their weights.** Workers return cached GPU buffers to macOS
+  after every job, and cap MLX's buffer cache at `mlx_cache_gb` while running.
+  ACE-Step no longer keeps a second, unused copy of its decoder on the GPU (19 GB idle
+  instead of 24.5 GB, 28 GB peak instead of 42 GB, and twice as fast for not swapping).
+- **Image models hold a part only while it is needed.** Z-Image Turbo and FLUX.2 klein
+  (`low_memory = true` in their manifests) open the model for each job, drop the text
+  encoder once the prompt is encoded and the transformer before the image is decoded, and
+  keep nothing between jobs. With the cache cap, Z-Image Turbo peaks at 10.5-12.2 GB
+  instead of 17-18 GB and holds 0.5 GB idle instead of 16 GB; FLUX.2 klein peaks at
+  10 GB instead of 13.3 GB. The pixels are the same, and opening the model from its saved
+  copy adds about 2 s per image.
+- **Pressure gives memory back.** While macOS reports memory pressure, idle models unload
+  after `pressure_idle_ttl_s` instead of `idle_ttl_s` (at once when it is critical), and a
+  running job unloads the models it is not using. They reload when next needed.
+
+A model that does not fit even alone still runs, with macOS compressing or swapping; close
+other apps to speed it up. `status` (and `kinokiln doctor`) show the Mac's available memory,
+its pressure level and the budget in force.
 
 ## Setup
 
@@ -102,8 +137,11 @@ starts on the first tool call.
 | Key | Default | Meaning |
 |---|---|---|
 | `port` | 7788 | Daemon port (127.0.0.1 only) |
-| `memory_budget_gb` | 26 | Unified memory workers may use; least-recently-used models are unloaded to fit |
+| `memory_budget_gb` | 70% of RAM | Ceiling on the unified memory workers may hold (see [Memory](#memory)) |
+| `memory_reserve_gb` | 3 | Memory kept available for macOS and other apps; workers use what is free beyond it |
 | `idle_ttl_s` | 600 | Unload a model after this long unused |
+| `pressure_idle_ttl_s` | 60 | The same while macOS is under memory pressure (0 s when it is critical) |
+| `mlx_cache_gb` | 4 | Cap on each worker's cache of freed GPU buffers; lower saves a little memory and costs speed |
 | `allow_noncommercial` | false | Enable engines whose licence forbids commercial use (outputs are labelled) |
 | `cancel_grace_s` | 3 | How long a cancelled job may take to stop before its worker is killed |
 | `font` | (Avenir Next) | Font file for captions and titles in assembled videos |

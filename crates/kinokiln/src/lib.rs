@@ -21,6 +21,7 @@ pub mod models;
 pub mod paths;
 pub mod presets;
 pub mod store;
+pub mod sysmem;
 pub mod util;
 pub mod video;
 

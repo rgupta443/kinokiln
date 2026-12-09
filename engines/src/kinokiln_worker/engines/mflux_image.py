@@ -6,8 +6,16 @@ under ``~/Kinokiln/models/mflux/<engine-id>-q<bits>``. Later loads read that dir
 which is faster and needs far less memory than converting from bf16 each time.
 
 Manifest ``[mflux]`` table:
-    variant  = "z_image_turbo" | "flux2_klein_4b" | "seedvr2_3b"
-    quantize = 8
+    variant    = "z_image_turbo" | "flux2_klein_4b" | "seedvr2_3b"
+    quantize   = 8
+    low_memory = false   # hold each part of the model only while a job needs it
+
+With ``low_memory`` the model is opened for each job (about a second from the saved
+copy, whose files stay in the page cache) and mflux's MemorySaver drops the text encoder
+once the prompt is encoded and the transformer before the image is decoded, so the parts
+are never all in memory together and nothing is held between jobs. Measured on Z-Image
+Turbo at 768x768: 10.5-12.2 GB peak instead of 13.9-14.7 GB, 0.5 GB idle instead of
+4.8 GB, the same pixels, one to two seconds slower per image.
 """
 
 from __future__ import annotations
@@ -18,6 +26,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from kinokiln_worker import memory
 from kinokiln_worker.base import Engine, Input, LoadContext, Output, RunContext
 
 
@@ -91,6 +100,7 @@ class MfluxEngine(Engine):
         cfg = manifest.get("mflux", {})
         self.variant = cfg.get("variant", self.variant)
         self.bits: int = int(cfg.get("quantize", 8))
+        self.low_memory = bool(cfg.get("low_memory", False))
         self.model = None
         self.loaded_loras: tuple = ()
         self.reporter = _StepReporter()
@@ -113,10 +123,27 @@ class MfluxEngine(Engine):
         raise NotImplementedError
 
     def _attach(self, model) -> None:
+        # A model opened inside a job brings MLX in after the worker loop looked for it:
+        # without the cache cap the first FLUX.2 edit reached 23.7 GB instead of 10 GB.
+        memory.configure()
         model.callbacks.register(self.reporter)
+        if self.low_memory:
+            from mflux.callbacks.instances.memory_saver import MemorySaver
+
+            # cache_limit_bytes=None: the worker already caps the MLX cache, and a limit
+            # here would also switch on VAE tiling, which changes the image.
+            model.callbacks.register(MemorySaver(model, keep_transformer=False, cache_limit_bytes=None))
         self.model = model
 
+    def _release(self) -> None:
+        """Let go of the model: what MemorySaver left of it is no use to the next job."""
+        self.model = None
+        self.loaded_loras = ()
+        _free_mlx()
+
     def load(self, ctx: LoadContext) -> None:
+        if self.low_memory:
+            return  # opened per job
         if self._is_saved():
             ctx.progress(0, 1, "loading model")
             self._attach(self._construct(from_saved=True))
@@ -155,8 +182,9 @@ class MfluxEngine(Engine):
         # Reload from the saved copy so the in-memory model is exactly what later loads get.
         del model
         _free_mlx()
-        ctx.progress(99, 100, "loading saved model")
-        self._attach(self._construct(from_saved=True))
+        if not self.low_memory:
+            ctx.progress(99, 100, "loading saved model")
+            self._attach(self._construct(from_saved=True))
         return []
 
     def _construct_for_pull(self):
@@ -178,6 +206,8 @@ class MfluxEngine(Engine):
             return self.generate(task, params, inputs, ctx)
         finally:
             self.reporter.ctx = None
+            if self.low_memory:
+                self._release()
 
     def generate(self, task: str, params: dict[str, Any], inputs: list[Input], ctx: RunContext) -> list[Output]:
         raise NotImplementedError

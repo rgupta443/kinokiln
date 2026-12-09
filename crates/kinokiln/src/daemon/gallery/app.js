@@ -53,7 +53,9 @@ async function refreshStatus() {
     $("#status").replaceChildren(
       el("span", { class: "chip" }, "queue ", el("b", {}, String(s.queued))),
       el("span", { class: "chip" }, "loaded ", el("b", {}, loaded)),
-      el("span", { class: "chip" }, "memory ", el("b", {}, `${s.memory_used_gb.toFixed(1)} / ${s.memory_budget_gb} GB`)),
+      el("span", { class: "chip" }, "memory ", el("b", {}, `${s.memory_used_gb.toFixed(1)} / ${s.memory_budget_gb.toFixed(1)} GB`)),
+      s.system && el("span", { class: `chip pressure-${s.system.pressure}`, title: `${s.system.available_gb.toFixed(1)} of ${s.system.total_gb.toFixed(0)} GB available on this Mac; ${s.memory_reserve_gb} GB kept free for other apps` },
+        "pressure ", el("b", {}, s.system.pressure)),
       el("span", { class: "chip" }, `v${s.version}`),
     );
     setConn(true);
