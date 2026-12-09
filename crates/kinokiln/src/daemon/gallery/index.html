@@ -4,63 +4,113 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Kinokiln</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header class="top">
-    <div class="brand">
-      <span class="dot" id="conn" title="connecting"></span>
-      <h1>Kinokiln</h1>
-    </div>
-    <div class="chips" id="status"></div>
-  </header>
+  <div class="app">
+    <aside class="side" id="side" aria-label="Library">
+      <div class="brand">
+        <!-- The mark, as in logo.svg, inline so it takes the page's colours. -->
+        <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+          <mask id="logo-cut"><rect width="64" height="64" fill="#fff"/>
+            <path d="M22 19V45M22 32H32L43 43V45M32 32L43 21V19" fill="none" stroke="#000" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="43" cy="19" r="4.5" fill="#000"/><circle cx="43" cy="45" r="4.5" fill="#000"/></mask>
+          <circle cx="32" cy="32" r="30" fill="currentColor" mask="url(#logo-cut)"/>
+          <circle class="node" cx="43" cy="19" r="2.1"/><circle class="node" cx="43" cy="45" r="2.1"/>
+        </svg>
+        <h1>Kinokiln</h1>
+        <span class="dot" id="conn" title="connecting"></span>
+      </div>
+      <nav id="nav"></nav>
+      <div class="sys" id="sys"></div>
+    </aside>
+    <div class="scrim" id="scrim" hidden></div>
 
-  <div class="layout">
-    <aside class="jobs">
-      <div class="section-head">
-        <h2>Jobs</h2>
-        <span class="muted" id="job-count"></span>
+    <main class="main">
+      <header class="topbar">
+        <button class="icon narrow-only" id="side-open" aria-label="Show the library list">☰</button>
+        <input id="search" type="search" placeholder="Search prompts, titles and tags" autocomplete="off" aria-label="Search">
+        <button id="activity-open" class="activity-open" aria-expanded="false" aria-controls="activity">
+          Activity<span class="count" id="activity-count" hidden></span>
+        </button>
+      </header>
+
+      <div class="now" id="now" hidden role="button" tabindex="0" title="Show activity"></div>
+
+      <div class="head">
+        <div class="head-title" id="head-title"></div>
+        <div class="tools">
+          <label class="check" title="Leave out clips, start frames, voice lines and reference images that a later result was made from">
+            <input type="checkbox" id="finished"><span id="finished-label">Hide ingredients</span>
+          </label>
+          <select id="sort" aria-label="Sort">
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="rating">Best rated</option>
+          </select>
+          <input type="range" id="size" min="110" max="340" step="10" aria-label="Thumbnail size" title="Thumbnail size">
+        </div>
+      </div>
+
+      <div id="groups"></div>
+      <div id="more" class="more" hidden>Loading more…</div>
+      <p id="empty" class="empty" hidden></p>
+    </main>
+
+    <aside class="drawer" id="activity" aria-label="Activity" hidden>
+      <div class="drawer-head">
+        <h2>Activity</h2>
+        <div class="seg" id="job-filter">
+          <button data-f="" class="on">All</button>
+          <button data-f="failed">Failed</button>
+        </div>
+        <button class="icon" id="activity-close" aria-label="Close activity">✕</button>
       </div>
       <ol id="jobs" class="job-list"></ol>
     </aside>
-
-    <main class="library">
-      <div class="toolbar">
-        <input id="search" type="search" placeholder="Search prompts, titles, tags" autocomplete="off">
-        <div class="seg" id="kind" role="tablist">
-          <button data-kind="" class="on">All</button>
-          <button data-kind="image">Images</button>
-          <button data-kind="video">Video</button>
-          <button data-kind="audio">Audio</button>
-        </div>
-        <button id="tag-filter" class="tag-filter" hidden title="Clear filter"></button>
-      </div>
-      <section id="chars" class="chars" aria-label="Characters" hidden></section>
-      <section id="projects" class="chars" aria-label="Projects" hidden></section>
-      <div id="grid" class="grid"></div>
-      <p id="empty" class="empty" hidden>
-        Nothing here yet. Ask Claude Code to generate something, for example
-        <q>generate a cinematic photo of a lighthouse at dusk</q>.
-      </p>
-    </main>
   </div>
 
-  <dialog id="detail">
-    <div class="detail">
-      <div class="stage" id="d-stage"></div>
+  <div class="selbar" id="selbar" hidden role="toolbar" aria-label="Selection">
+    <b id="sel-count"></b>
+    <button id="sel-all">Select all</button>
+    <span class="sep"></span>
+    <button id="sel-star" title="Star the selection">★ Star</button>
+    <button id="sel-unstar" title="Remove stars">☆ Unstar</button>
+    <form id="sel-tag-form" class="inline-form">
+      <input id="sel-tag" placeholder="Add a tag" aria-label="Tag to add to the selection" autocomplete="off" size="10">
+    </form>
+    <button id="sel-trash" class="danger">Move to Trash</button>
+    <button id="sel-restore" hidden>Put back</button>
+    <span class="sep"></span>
+    <button class="icon" id="sel-clear" aria-label="Clear the selection">✕</button>
+  </div>
+
+  <div class="toast" id="toast" hidden role="status"></div>
+
+  <dialog id="detail" aria-label="Details">
+    <div class="detail" tabindex="-1" autofocus>
+      <div class="stage">
+        <button class="nav-arrow prev" id="d-prev" aria-label="Previous">‹</button>
+        <div class="stage-media" id="d-stage"></div>
+        <button class="nav-arrow next" id="d-next" aria-label="Next">›</button>
+      </div>
       <section class="meta">
         <div class="meta-head">
-          <span class="mono muted" id="d-id"></span>
+          <span class="muted" id="d-kind"></span>
           <button class="icon" id="d-close" aria-label="Close">✕</button>
         </div>
+        <input id="d-title" class="title-input" placeholder="Add a title" aria-label="Title" autocomplete="off">
         <p class="prompt" id="d-prompt"></p>
-        <dl id="d-facts"></dl>
         <div class="rating" id="d-rating" aria-label="Rating"></div>
+        <div class="tags" id="d-tags"></div>
         <div class="row">
           <button id="d-copy">Copy path</button>
           <a id="d-open" target="_blank" rel="noopener">Open file</a>
+          <button id="d-trash" class="danger push"></button>
         </div>
         <div id="d-lineage"></div>
+        <dl id="d-facts"></dl>
         <details>
           <summary>Generation parameters</summary>
           <pre id="d-params"></pre>

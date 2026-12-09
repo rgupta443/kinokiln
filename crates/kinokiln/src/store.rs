@@ -10,7 +10,9 @@ use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
-use crate::models::{Asset, Character, InputRef, Job, JobStatus, Lineage, Project};
+use crate::models::{
+    Asset, Character, InputRef, Job, JobStatus, LibraryCounts, Lineage, Project, TagCount,
+};
 use crate::util::now;
 
 const MIGRATIONS: &[&str] = &[
@@ -127,7 +129,30 @@ pub struct AssetQuery {
     pub job_id: Option<String>,
     pub limit: usize,
     pub include_deleted: bool,
+    /// Only what is in the trash (wins over `include_deleted`).
+    pub only_deleted: bool,
+    /// Only assets rated at least this.
+    pub min_rating: Option<i64>,
+    /// Leave out ingredients: assets that something still in the library was made from
+    /// (a clip in an edit, a start frame, a voice line, a reference image).
+    pub finished: bool,
+    pub sort: AssetSort,
+    pub offset: usize,
 }
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AssetSort {
+    #[default]
+    Newest,
+    Oldest,
+    /// Best rated first, newest first within a rating.
+    Rating,
+}
+
+/// True for an asset that a live asset was made from.
+const IS_INGREDIENT: &str = "EXISTS (SELECT 1 FROM asset_parents p JOIN assets c ON c.id = p.child \
+    WHERE p.parent = assets.id AND c.deleted_at IS NULL)";
 
 #[derive(Debug, Default, Clone)]
 pub struct AssetUpdate {
@@ -516,14 +541,21 @@ impl Store {
             .tag
             .as_ref()
             .map(|t| format!("%{}%", serde_json::json!(t)));
+        let order = match q.sort {
+            AssetSort::Newest => "created_at DESC",
+            AssetSort::Oldest => "created_at ASC",
+            AssetSort::Rating => "COALESCE(rating, 0) DESC, created_at DESC",
+        };
         let mut stmt = conn.prepare(&format!(
             "SELECT {ASSET_COLS} FROM assets WHERE \
              (?1 IS NULL OR prompt LIKE ?1 OR title LIKE ?1 OR tags LIKE ?1 OR id = ?6) \
              AND (?2 IS NULL OR kind = ?2) \
              AND (?3 IS NULL OR tags LIKE ?3) \
              AND (?4 IS NULL OR job_id = ?4) \
-             AND (?5 OR deleted_at IS NULL) \
-             ORDER BY created_at DESC LIMIT ?7"
+             AND (CASE WHEN ?8 THEN deleted_at IS NOT NULL ELSE ?5 OR deleted_at IS NULL END) \
+             AND (?9 IS NULL OR COALESCE(rating, 0) >= ?9) \
+             AND (NOT ?10 OR NOT {IS_INGREDIENT}) \
+             ORDER BY {order} LIMIT ?7 OFFSET ?11"
         ))?;
         let rows = stmt.query_map(
             params![
@@ -533,11 +565,64 @@ impl Store {
                 q.job_id,
                 q.include_deleted,
                 q.text,
-                q.limit.max(1) as i64
+                q.limit.max(1) as i64,
+                q.only_deleted,
+                q.min_rating,
+                q.finished,
+                q.offset as i64
             ],
             asset_from_row,
         )?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// How much is in each part of the library, for the gallery's navigation. With
+    /// `finished`, ingredients are left out of the per-kind and starred counts.
+    pub fn library_counts(&self, finished: bool) -> anyhow::Result<LibraryCounts> {
+        let conn = self.conn.lock().unwrap();
+        let mut counts = conn.query_row(
+            &format!(
+                "WITH a AS (SELECT kind, COALESCE(rating, 0) > 0 AS starred, \
+                   deleted_at IS NOT NULL AS gone, {IS_INGREDIENT} AS used FROM assets) \
+                 SELECT \
+                   COALESCE(SUM(NOT gone AND (NOT ?1 OR NOT used)), 0), \
+                   COALESCE(SUM(NOT gone AND (NOT ?1 OR NOT used) AND kind = 'image'), 0), \
+                   COALESCE(SUM(NOT gone AND (NOT ?1 OR NOT used) AND kind = 'video'), 0), \
+                   COALESCE(SUM(NOT gone AND (NOT ?1 OR NOT used) AND kind = 'audio'), 0), \
+                   COALESCE(SUM(NOT gone AND (NOT ?1 OR NOT used) AND starred), 0), \
+                   COALESCE(SUM(NOT gone AND used), 0), \
+                   COALESCE(SUM(gone), 0) \
+                 FROM a"
+            ),
+            [finished],
+            |r| {
+                Ok(LibraryCounts {
+                    all: r.get(0)?,
+                    image: r.get(1)?,
+                    video: r.get(2)?,
+                    audio: r.get(3)?,
+                    starred: r.get(4)?,
+                    ingredients: r.get(5)?,
+                    trash: r.get(6)?,
+                    tags: vec![],
+                })
+            },
+        )?;
+        // Tags people gave; character: and project: tags have their own lists.
+        let mut stmt = conn.prepare(
+            "SELECT j.value, COUNT(*) FROM assets, json_each(assets.tags) j \
+             WHERE assets.deleted_at IS NULL AND j.value NOT LIKE 'character:%' \
+             AND j.value NOT LIKE 'project:%' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 100",
+        )?;
+        counts.tags = stmt
+            .query_map([], |r| {
+                Ok(TagCount {
+                    tag: r.get(0)?,
+                    count: r.get(1)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(counts)
     }
 
     pub fn update_asset(&self, id: &str, u: &AssetUpdate) -> anyhow::Result<Option<Asset>> {
@@ -817,6 +902,125 @@ mod tests {
             created_at: now(),
             deleted_at: None,
         }
+    }
+
+    #[test]
+    fn library_views_filter_sort_page_and_count() {
+        let s = Store::open_in_memory().unwrap();
+        let mut made = Vec::new();
+        for (i, (kind, tags)) in [
+            ("image", vec!["ad"]),
+            ("image", vec!["ad", "character:maya"]),
+            ("video", vec![]),
+            ("audio", vec![]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut a = asset(None, &format!("asset {i}"), &tags);
+            a.kind = kind.into();
+            a.created_at = 100.0 + i as f64;
+            s.insert_asset(&a, &[]).unwrap();
+            made.push(a.id);
+        }
+        // The video was made from the first image, which makes that image an ingredient.
+        let mut edit = asset(None, "the edit", &["project:reel"]);
+        edit.kind = "video".into();
+        edit.created_at = 200.0;
+        let clip = InputRef {
+            asset_id: made[0].clone(),
+            role: "init".into(),
+        };
+        s.insert_asset(&edit, &[clip]).unwrap();
+        let rate = |id: &str, rating| {
+            let u = AssetUpdate {
+                rating: Some(rating),
+                ..Default::default()
+            };
+            s.update_asset(id, &u).unwrap();
+        };
+        rate(&made[1], 5);
+        rate(&made[3], 2);
+        let trash = AssetUpdate {
+            deleted: Some(true),
+            ..Default::default()
+        };
+        s.update_asset(&made[2], &trash).unwrap();
+
+        let ids = |q: AssetQuery| -> Vec<String> {
+            let q = AssetQuery { limit: 10, ..q };
+            let found = s.search_assets(&q).unwrap();
+            found.into_iter().map(|a| a.id).collect()
+        };
+        let all = ids(AssetQuery::default());
+        assert_eq!(
+            all,
+            [
+                edit.id.as_str(),
+                made[3].as_str(),
+                made[1].as_str(),
+                made[0].as_str()
+            ],
+            "newest first"
+        );
+        let oldest = AssetQuery {
+            sort: AssetSort::Oldest,
+            ..Default::default()
+        };
+        assert_eq!(ids(oldest)[0], made[0]);
+        let best = AssetQuery {
+            sort: AssetSort::Rating,
+            ..Default::default()
+        };
+        assert_eq!(ids(best)[..2], [made[1].clone(), made[3].clone()]);
+        let starred = AssetQuery {
+            min_rating: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(ids(starred), [made[3].as_str(), made[1].as_str()]);
+        let finished = AssetQuery {
+            finished: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            ids(finished),
+            [edit.id.as_str(), made[3].as_str(), made[1].as_str()]
+        );
+        let trashed = AssetQuery {
+            only_deleted: true,
+            ..Default::default()
+        };
+        assert_eq!(ids(trashed), [made[2].as_str()]);
+        let second_page = AssetQuery {
+            offset: 2,
+            ..Default::default()
+        };
+        assert_eq!(ids(second_page), [made[1].as_str(), made[0].as_str()]);
+
+        let c = s.library_counts(false).unwrap();
+        assert_eq!((c.all, c.image, c.video, c.audio), (4, 2, 1, 1));
+        assert_eq!((c.starred, c.ingredients, c.trash), (2, 1, 1));
+        let tags: Vec<_> = c.tags.iter().map(|t| (t.tag.as_str(), t.count)).collect();
+        assert_eq!(
+            tags,
+            [("ad", 2)],
+            "character and project tags are not listed"
+        );
+        let c = s.library_counts(true).unwrap();
+        assert_eq!((c.all, c.image, c.ingredients), (3, 1, 1));
+
+        // Once the edit is in the trash, the image it used is no longer an ingredient.
+        s.update_asset(&edit.id, &trash).unwrap();
+        assert_eq!(s.library_counts(true).unwrap().image, 2);
+        assert_eq!(s.library_counts(false).unwrap().ingredients, 0);
+        assert_eq!(
+            Store::open_in_memory()
+                .unwrap()
+                .library_counts(false)
+                .unwrap()
+                .all,
+            0
+        );
     }
 
     #[test]

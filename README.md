@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon.svg" width="96" height="96" alt="Kinokiln"></p>
+
 # Kinokiln
 
 A local generative media studio for Apple Silicon, driven by Claude Code. You ask Claude
@@ -60,8 +62,29 @@ takes about 4 s. Text is drawn in Rust with the macOS fonts, so any ffmpeg build
 **Drafts.** Pass `project` to `video_assemble` and the edit is saved as a draft. Later
 changes are sent as JSON Patch operations on the saved timeline ("swap clip 3", "new
 closing line") instead of the whole timeline, every render is kept as a numbered version,
-and any version can be put back. The gallery lists drafts above the library; click one to
+and any version can be put back. The gallery lists drafts in its sidebar; click one to
 see its renders.
+
+**Gallery.** The page at the daemon's address is where you look at, sort out and clean up
+what was made:
+
+- The sidebar is the way around: all media or one kind, what you starred, each project
+  (draft), each character, your own tags, and the Trash, with a count beside each. The
+  Mac's memory, pressure level and loaded models sit at the bottom.
+- The library is grouped by day in rows that keep every picture's shape, newest first (or
+  oldest, or best rated), at the thumbnail size you choose. A finished video is assembled
+  from pieces (start frames, short clips, voice lines, music), and each piece is kept so
+  the edit can be revised. "Hide ingredients", on unless you turn it off, leaves out
+  whatever a later result was made from, which is about half of a busy library; they
+  stay one click away under "Made from" in the result's details, and a search, a tag or a
+  character always shows everything.
+- Click a tile's circle (or shift-click for a range, or "Select" beside a day) to act on
+  many at once: star, tag, or move to the Trash. Deleting can be undone, and the Trash
+  keeps the files so anything can be put back.
+- A tile opens the details: play it, give it a title, rate it, add or remove tags, see what
+  it was made from and what used it, and step through the library with the arrow keys.
+- The job in progress shows above the library with its progress and a Cancel button;
+  "Activity" opens the history, with failures and their errors.
 
 | Engine | Task | Licence | Download | Measured on M4 Max (36 GB) |
 |---|---|---|---|---|

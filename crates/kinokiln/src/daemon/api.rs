@@ -23,7 +23,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use super::{ApiError, Shared, characters, projects, submit};
 use crate::models::{AssetDetail, CharacterSave, JobStatus, NewJob, Status};
 use crate::presets::Preset;
-use crate::store::{AssetQuery, AssetUpdate};
+use crate::store::{AssetQuery, AssetSort, AssetUpdate};
 
 type AppState = Arc<Shared>;
 type ApiResult<T> = Result<Json<T>, ApiError>;
@@ -31,6 +31,7 @@ type ApiResult<T> = Result<Json<T>, ApiError>;
 const INDEX_HTML: &str = include_str!("gallery/index.html");
 const APP_JS: &str = include_str!("gallery/app.js");
 const STYLE_CSS: &str = include_str!("gallery/style.css");
+const LOGO_SVG: &str = include_str!("gallery/logo.svg");
 
 pub fn router(state: AppState) -> Router {
     Router::new()
@@ -41,6 +42,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/jobs/{id}", get(get_job))
         .route("/api/jobs/{id}/cancel", post(cancel_job))
         .route("/api/assets", get(search_assets))
+        .route("/api/library", get(library))
         .route("/api/assets/import", post(import_asset))
         .route("/api/assets/{id}", get(get_asset).patch(update_asset))
         .route("/api/presets", get(list_presets))
@@ -53,17 +55,53 @@ pub fn router(state: AppState) -> Router {
         .route("/files/{id}", get(file))
         .route("/thumbs/{id}", get(thumb))
         .route("/previews/{id}", get(preview))
-        .route("/", get(|| async { Html(INDEX_HTML) }))
+        .route(
+            "/",
+            get(|| async { Html(gallery_file("index.html", INDEX_HTML)) }),
+        )
         .route(
             "/app.js",
-            get(|| async { ([(header::CONTENT_TYPE, "text/javascript")], APP_JS) }),
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    gallery_file("app.js", APP_JS),
+                )
+            }),
         )
         .route(
             "/style.css",
-            get(|| async { ([(header::CONTENT_TYPE, "text/css")], STYLE_CSS) }),
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css")],
+                    gallery_file("style.css", STYLE_CSS),
+                )
+            }),
+        )
+        .route(
+            "/logo.svg",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/svg+xml")],
+                    gallery_file("logo.svg", LOGO_SVG),
+                )
+            }),
         )
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
+}
+
+/// A gallery file. Release builds serve the embedded copy; debug builds read the source
+/// tree on every request, so a change to the page shows on reload without a rebuild.
+fn gallery_file(name: &str, embedded: &'static str) -> String {
+    if cfg!(debug_assertions) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/daemon/gallery")
+            .join(name);
+        if let Ok(text) = std::fs::read_to_string(path) {
+            return text;
+        }
+    }
+    embedded.to_string()
 }
 
 async fn guard(State(s): State<AppState>, req: Request, next: Next) -> Response {
@@ -223,7 +261,30 @@ struct AssetsQuery {
     tag: Option<String>,
     limit: Option<usize>,
     #[serde(default)]
+    offset: usize,
+    #[serde(default)]
     include_deleted: bool,
+    /// `only` lists the trash.
+    deleted: Option<String>,
+    min_rating: Option<i64>,
+    /// Leave out ingredients (assets something else was made from).
+    #[serde(default)]
+    finished: bool,
+    #[serde(default)]
+    sort: AssetSort,
+}
+
+#[derive(Deserialize)]
+struct LibraryQuery {
+    #[serde(default)]
+    finished: bool,
+}
+
+async fn library(
+    State(s): State<AppState>,
+    Query(q): Query<LibraryQuery>,
+) -> ApiResult<crate::models::LibraryCounts> {
+    Ok(Json(s.store.library_counts(q.finished)?))
 }
 
 async fn search_assets(
@@ -237,6 +298,11 @@ async fn search_assets(
         job_id: None,
         limit: q.limit.unwrap_or(50).min(500),
         include_deleted: q.include_deleted,
+        only_deleted: q.deleted.as_deref() == Some("only"),
+        min_rating: q.min_rating,
+        finished: q.finished,
+        sort: q.sort,
+        offset: q.offset,
     })?;
     Ok(Json(json!({ "assets": assets })))
 }

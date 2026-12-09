@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Kinokiln">
+<defs>
+<linearGradient id="tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232c4f"/><stop offset="1" stop-color="#0b0d14"/></linearGradient>
+<radialGradient id="sphere" cx="0.36" cy="0.3" r="0.85"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfd8f7"/></radialGradient>
+</defs>
+<style>.node{fill:#5b7cf0}</style>
+<rect width="128" height="128" rx="29" fill="url(#tile)"/>
+<svg x="22" y="22" width="84" height="84" viewBox="0 0 64 64"><mask id="cut"><rect width="64" height="64" fill="#fff"/>
+<path d="M22 19V45M22 32H32L43 43V45M32 32L43 21V19" fill="none" stroke="#000" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="43" cy="19" r="4.5" fill="#000"/><circle cx="43" cy="45" r="4.5" fill="#000"/></mask>
+<circle cx="32" cy="32" r="30" fill="url(#sphere)" mask="url(#cut)"/>
+<circle class="node" cx="43" cy="19" r="2.1"/><circle class="node" cx="43" cy="45" r="2.1"/></svg>
+</svg>

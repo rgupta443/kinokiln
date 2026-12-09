@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Kinokiln">
+<style>svg{color:#1b1b1a}.node{fill:#3a5bd9}@media(prefers-color-scheme:dark){svg{color:#ecebe7}.node{fill:#8ea6ff}}</style>
+<mask id="cut"><rect width="64" height="64" fill="#fff"/>
+<path d="M22 19V45M22 32H32L43 43V45M32 32L43 21V19" fill="none" stroke="#000" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="43" cy="19" r="4.5" fill="#000"/><circle cx="43" cy="45" r="4.5" fill="#000"/></mask>
+<circle cx="32" cy="32" r="30" fill="currentColor" mask="url(#cut)"/>
+<circle class="node" cx="43" cy="19" r="2.1"/><circle class="node" cx="43" cy="45" r="2.1"/>
+</svg>

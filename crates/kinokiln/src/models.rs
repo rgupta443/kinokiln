@@ -92,6 +92,26 @@ pub struct Job {
     pub assets: Vec<Asset>,
 }
 
+/// How much is in each part of the library (what the gallery's navigation shows).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibraryCounts {
+    pub all: i64,
+    pub image: i64,
+    pub video: i64,
+    pub audio: i64,
+    pub starred: i64,
+    /// Live assets that something else in the library was made from.
+    pub ingredients: i64,
+    pub trash: i64,
+    pub tags: Vec<TagCount>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TagCount {
+    pub tag: String,
+    pub count: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Asset {
     pub id: String,

@@ -504,6 +504,77 @@ async fn api_rejects_foreign_hosts_origins_and_tokenless_writes() {
     );
 }
 
+/// What the gallery asks the daemon for: counts for its navigation, the library with
+/// ingredients left out, starred and trash views, sorting and paging.
+#[tokio::test(flavor = "multi_thread")]
+async fn gallery_library_views() {
+    let e = env().await;
+    let c = &e.client;
+    let made = |j: Value| j["assets"][0]["id"].as_str().unwrap().to_string();
+    let done = |id: String| async move {
+        let j = wait_status(c, &id, &["succeeded", "failed"], Duration::from_secs(60)).await;
+        assert_eq!(j["status"], "succeeded", "{j}");
+        j
+    };
+    let first = made(done(submit(c, fake("a lighthouse", json!({}))).await).await);
+    let second = made(done(submit(c, fake("a harbour", json!({}))).await).await);
+    let edit = json!({ "kind": "image.edit", "engine": "fake",
+        "params": { "instruction": "make it night", "steps": 2, "step_delay": 0.0 },
+        "inputs": [{ "asset": first, "role": "init" }] });
+    let edited = made(done(submit(c, edit).await).await);
+
+    let ids = |query: &'static str| async move {
+        let v = c.get_value(&format!("/api/assets?{query}")).await.unwrap();
+        let list = v["assets"].as_array().unwrap().clone();
+        let ids = list.iter().map(|a| a["id"].as_str().unwrap().to_string());
+        ids.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids("limit=10").await,
+        [edited.as_str(), second.as_str(), first.as_str()]
+    );
+    assert_eq!(ids("limit=10&sort=oldest").await[0], first);
+    assert_eq!(
+        ids("limit=1&offset=1").await,
+        [second.as_str()],
+        "the second page"
+    );
+    // The lighthouse was edited, so it is an ingredient of the result.
+    assert_eq!(
+        ids("limit=10&finished=true").await,
+        [edited.as_str(), second.as_str()]
+    );
+    let counts = c.get_value("/api/library").await.unwrap();
+    assert_eq!(counts["all"], 3, "{counts}");
+    assert_eq!(counts["image"], 3, "{counts}");
+    assert_eq!(counts["ingredients"], 1, "{counts}");
+    let counts = c.get_value("/api/library?finished=true").await.unwrap();
+    assert_eq!(counts["all"], 2, "{counts}");
+
+    // Star, tag and trash through the same PATCH the gallery uses.
+    let patch = |id: String, body: Value| async move {
+        c.patch_value(&format!("/api/assets/{id}"), &body)
+            .await
+            .unwrap()
+    };
+    patch(second.clone(), json!({ "rating": 5, "tags": ["poster"] })).await;
+    assert_eq!(ids("limit=10&min_rating=1").await, [second.as_str()]);
+    assert_eq!(ids("limit=10&sort=rating").await[0], second);
+    patch(edited.clone(), json!({ "deleted": true })).await;
+    assert_eq!(ids("limit=10&deleted=only").await, [edited.as_str()]);
+    assert_eq!(ids("limit=10").await, [second.as_str(), first.as_str()]);
+    let counts = c.get_value("/api/library").await.unwrap();
+    assert_eq!(counts["trash"], 1, "{counts}");
+    assert_eq!(counts["starred"], 1, "{counts}");
+    assert_eq!(counts["ingredients"], 0, "its only use is in the trash");
+    assert_eq!(counts["tags"], json!([{ "tag": "poster", "count": 1 }]));
+    // Put back.
+    patch(edited.clone(), json!({ "deleted": false })).await;
+    assert_eq!(ids("limit=10&deleted=only").await, Vec::<String>::new());
+    assert_eq!(ids("limit=10").await.len(), 3);
+    e.daemon.stop().await.unwrap();
+}
+
 fn text_of(r: &CallToolResult) -> Value {
     let t = r
         .content

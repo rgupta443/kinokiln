@@ -47,7 +47,10 @@ interface through the `kinokiln` MCP server.
   - `daemon/projects.rs` - drafts: saved assembly timelines, JSON Patch edits, versions.
   - `daemon/assemble.rs` - `video.assemble` jobs: validation, auto-transcription for
     captions, rendering (no model worker).
-  - `daemon/api.rs` + `daemon/gallery/` - HTTP API and the gallery page (embedded).
+  - `daemon/api.rs` + `daemon/gallery/` - HTTP API and the gallery page: plain HTML, CSS and
+    JS, plus `logo.svg` (the mark, also the favicon; `assets/icon.svg` is its app-icon
+    form). Release builds embed them; a debug build reads them from the source tree on
+    every request, so `cargo run -- serve` shows page edits on reload.
   - `mcp/server.rs` - MCP tool definitions; `mcp/render.rs` - result formatting.
   - `library.rs`, `media.rs`, `store.rs` - assets on disk, native image ops, SQLite.
   - `video.rs`, `audio.rs` - ffprobe/ffmpeg: probing, frame grabs, contact sheets, waveforms.
