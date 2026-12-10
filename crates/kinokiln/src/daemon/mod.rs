@@ -8,6 +8,7 @@ pub mod projects;
 pub mod protocol;
 mod runner;
 pub mod submit;
+mod trash;
 
 use std::fs::File;
 use std::sync::{Arc, RwLock};

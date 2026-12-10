@@ -350,7 +350,8 @@ pub struct AssetsUpdateArgs {
     pub tags: Option<Vec<String>>,
     /// 0-5.
     pub rating: Option<i64>,
-    /// true hides the asset from the library (soft delete); false restores it.
+    /// true moves the asset to the Trash (its file stays; only the user can empty the
+    /// Trash, in the gallery); false puts it back.
     pub delete: Option<bool>,
 }
 
@@ -1183,7 +1184,9 @@ impl KinokilnMcp {
         Ok(render::text(&v))
     }
 
-    #[tool(description = "Set an asset's title, tags or rating, or soft-delete/restore it.")]
+    #[tool(
+        description = "Set an asset's title, tags or rating, or move it to the Trash or put it back."
+    )]
     async fn assets_update(&self, Parameters(a): Parameters<AssetsUpdateArgs>) -> ToolResult {
         let body =
             json!({ "title": a.title, "tags": a.tags, "rating": a.rating, "deleted": a.delete });

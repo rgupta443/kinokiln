@@ -243,8 +243,16 @@ pub struct DaemonInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Event {
-    Job { job: Box<Job> },
-    Asset { asset: Box<Asset> },
+    Job {
+        job: Box<Job>,
+    },
+    Asset {
+        asset: Box<Asset>,
+    },
+    /// Assets deleted for good (the Trash was emptied).
+    Purged {
+        ids: Vec<String>,
+    },
 }
 
 /// A reusable character (person, mascot, product) kept consistent across generations.

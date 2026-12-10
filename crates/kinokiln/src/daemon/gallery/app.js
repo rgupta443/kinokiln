@@ -21,6 +21,7 @@ const state = {
   query: address.get("q") || "",
   assets: [], done: false, token: 0,
   counts: null, characters: [], projects: [], status: null,
+  trash: null, // in the Trash view: what emptying it would delete and free
   jobs: new Map(), jobFilter: "",
   selected: new Set(), anchor: null,
   current: null,
@@ -70,6 +71,8 @@ const icon = (name) => {
 };
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const fmtBytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
+const listOf = (xs) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`;
 
 const ago = (ts) => {
   const s = Math.max(0, Date.now() / 1000 - ts);
@@ -205,7 +208,11 @@ function renderHead() {
     const v = [...VIEWS, TRASH].find((x) => x.id === state.view) || VIEWS[0];
     title = v.label;
     sub = c && !state.query ? plural(v.count(c), "item") : "";
-    if (state.view === "trash") note = "Things in the Trash stay on disk and can be put back.";
+    if (state.view === "trash") {
+      const t = state.trash;
+      if (t?.count && !state.query) sub += ` · emptying it frees ${fmtBytes(t.bytes)}`;
+      note = "Things in the Trash stay on disk, and can be put back, until you empty it.";
+    }
   }
   if (state.query) sub = [`Results for “${state.query}”`, sub].filter(Boolean).join(" · ");
   $("#head-title").replaceChildren(
@@ -217,14 +224,20 @@ function renderHead() {
   );
   const browsing = !state.tag && !state.query && state.view !== "trash";
   $("#finished").closest("label").hidden = !browsing || !c || (!c.ingredients && !prefs.finished);
+  $("#empty-trash").hidden = state.view !== "trash" || !c?.trash;
   $("#finished").checked = prefs.finished;
   $("#finished-label").textContent = c?.ingredients ? `Hide ingredients (${c.ingredients})` : "Hide ingredients";
   $("#sort").value = prefs.sort;
   $("#size").value = prefs.size;
 }
 
+const purge = (body) => api("/api/trash/purge", { method: "POST", body: JSON.stringify(body) });
+
 async function loadCounts() {
-  state.counts = await api(`/api/library?finished=${hidingIngredients()}`);
+  const counts = api(`/api/library?finished=${hidingIngredients()}`);
+  // In the Trash, also what emptying it would free.
+  state.trash = state.view === "trash" ? await purge({ dry_run: true }).catch(() => null) : null;
+  state.counts = await counts;
   renderNav();
   renderHead();
 }
@@ -562,6 +575,44 @@ async function putBack(ids) {
   toast(`Put back ${plural(ids.length, "item")}`);
 }
 
+// Take assets out of the page that were deleted for good, here or in another window.
+function forget(ids) {
+  const gone = new Set(ids);
+  state.assets = state.assets.filter((a) => !gone.has(a.id));
+  for (const id of ids) state.selected.delete(id);
+  if (state.current && gone.has(state.current.id)) detail.close();
+  renderGrid();
+  renderSelection();
+  countsSoon();
+}
+
+// Delete trashed assets from disk: `ids`, or the whole Trash. The server says first what
+// would go and what something still uses; nothing is deleted until that is confirmed.
+async function deleteForGood(ids) {
+  const plan = await purge({ ...(ids && { ids }), dry_run: true });
+  const users = [...new Set(plan.kept.map((k) => k.used_by))];
+  const kept = plan.kept.length
+    ? `${plural(plan.kept.length, "item")} will stay in the Trash, still used by ${listOf(users)}.`
+    : "";
+  if (!plan.count) {
+    if (kept) await confirmWith({ title: "Nothing can be deleted", text: kept.replace("will stay", plan.kept.length === 1 ? "stays" : "stay") });
+    return false;
+  }
+  const whole = !ids;
+  const ok = await confirmWith({
+    title: whole ? "Empty the Trash?" : `Delete ${plural(plan.count, "item")} permanently?`,
+    text: `${plan.count === 1 ? "1 item" : `${plan.count} items`} will be deleted from disk, freeing ${fmtBytes(plan.bytes)}. This cannot be undone.`,
+    note: kept,
+    action: whole ? "Empty Trash" : "Delete",
+  });
+  if (!ok) return false;
+  // Exactly what was shown, not whatever has reached the Trash since.
+  const done = await purge({ ids: plan.ids });
+  forget(done.ids);
+  toast(`Deleted ${plural(done.count, "item")} · ${fmtBytes(done.bytes)} freed`);
+  return true;
+}
+
 // ---- selection ---------------------------------------------------------------------
 
 function renderSelection() {
@@ -577,6 +628,7 @@ function renderSelection() {
   const trash = state.view === "trash";
   for (const id of ["#sel-star", "#sel-unstar", "#sel-tag-form", "#sel-trash"]) $(id).hidden = trash;
   $("#sel-restore").hidden = !trash;
+  $("#sel-purge").hidden = !trash;
 }
 
 function toggleSelect(id, range = false) {
@@ -609,11 +661,29 @@ function toast(text, { undo } = {}) {
   const box = $("#toast");
   clearTimeout(toastTimer);
   box.replaceChildren(el("span", {}, text),
-    undo && el("button", { class: "link", onclick: () => { box.hidden = true; undo().catch((e) => toast(e.message)); } }, "Undo"));
+    undo ? el("button", { class: "link", onclick: () => { box.hidden = true; undo().catch((e) => toast(e.message)); } }, "Undo") : "");
   box.hidden = false;
   toastTimer = setTimeout(() => { box.hidden = true; }, undo ? 7000 : 3500);
 }
 const attempt = (work) => Promise.resolve().then(work).catch((e) => toast(e.message));
+
+// Ask before something that cannot be undone; without an `action` it only informs.
+// Cancel has the focus, so Return never deletes.
+function confirmWith({ title, text, note = "", action = "" }) {
+  const box = $("#confirm");
+  $("#confirm-title").textContent = title;
+  $("#confirm-text").textContent = text;
+  $("#confirm-note").textContent = note;
+  $("#confirm-note").hidden = !note;
+  $("#confirm-ok").textContent = action;
+  $("#confirm-ok").hidden = !action;
+  $("#confirm-cancel").textContent = action ? "Cancel" : "OK";
+  return new Promise((resolve) => {
+    box.returnValue = "cancel";
+    box.addEventListener("close", () => resolve(box.returnValue === "ok"), { once: true });
+    box.showModal();
+  });
+}
 
 // ---- details -----------------------------------------------------------------------
 
@@ -659,6 +729,7 @@ async function openAsset(id) {
   $("#d-copy").textContent = "Copy path";
   $("#d-trash").textContent = d.deleted_at ? "Put back" : "Move to Trash";
   $("#d-trash").classList.toggle("danger", !d.deleted_at);
+  $("#d-purge").hidden = !d.deleted_at;
   $("#d-params").textContent = JSON.stringify(d.job_params ?? d.meta ?? {}, null, 2);
   $("#d-lineage").replaceChildren(lineage("Made from", d.parents), lineage("Used in", d.children));
   const i = state.assets.findIndex((a) => a.id === id);
@@ -735,6 +806,8 @@ function connectEvents() {
       countsSoon();
       if (ev.asset.character_id) loadCharacters().catch(() => {}); // image counts
       if (ev.asset.project) loadProjects().catch(() => {}); // a new version
+    } else if (ev.type === "purged") {
+      forget(ev.ids);
     }
   };
 }
@@ -781,6 +854,8 @@ $("#sel-star").addEventListener("click", () => attempt(() => patchMany(picked(),
 $("#sel-unstar").addEventListener("click", () => attempt(() => patchMany(picked(), (a) => (a.rating > 0 ? { rating: 0 } : null))));
 $("#sel-trash").addEventListener("click", () => attempt(() => moveToTrash(picked())));
 $("#sel-restore").addEventListener("click", () => attempt(() => putBack(picked())));
+$("#sel-purge").addEventListener("click", () => attempt(() => deleteForGood(picked())));
+$("#empty-trash").addEventListener("click", () => attempt(() => deleteForGood()));
 $("#sel-tag-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const t = $("#sel-tag").value.trim();
@@ -831,8 +906,20 @@ $("#d-trash").addEventListener("click", () => {
   });
 });
 
+$("#d-purge").addEventListener("click", () => {
+  const d = state.current;
+  if (!d) return;
+  const i = state.assets.findIndex((a) => a.id === d.id);
+  const neighbour = state.assets[i + 1] || state.assets[i - 1];
+  attempt(async () => {
+    // Deleting closes the details; carry on with the next thing in the Trash.
+    if (await deleteForGood([d.id]) && neighbour) await openAsset(neighbour.id);
+  });
+});
+
 const typing = (e) => ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName);
 document.addEventListener("keydown", (e) => {
+  if ($("#confirm").open) return;
   if (detail.open) {
     if (typing(e) || ["VIDEO", "AUDIO"].includes(e.target.tagName)) return;
     if (e.key === "ArrowLeft") step(-1);

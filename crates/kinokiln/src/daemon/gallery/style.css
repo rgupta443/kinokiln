@@ -74,6 +74,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, .tile:focus-vis
 .icon:hover { background: var(--hover); color: var(--ink); }
 .link { border: 0; background: none; padding: 0; color: var(--accent); }
 .danger { color: var(--bad); }
+.destructive { background: #c9382a; border-color: #c9382a; color: #fff; font-weight: 600; }
+.destructive:hover { border-color: #c9382a; filter: brightness(1.1); }
 input[type="search"], input:not([type]), .title-input {
   font: inherit; color: var(--ink); background: var(--panel);
   border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px;
@@ -297,6 +299,13 @@ dialog {
 dialog[open] { animation: appear 0.2s var(--ease); }
 @keyframes appear { from { transform: scale(0.985); opacity: 0; } }
 dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+dialog.confirm { width: min(400px, 92vw); height: fit-content; }
+.confirm form { margin: 0; padding: 22px 22px 18px; display: grid; gap: 10px; }
+.confirm h2 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+.confirm p { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--muted); }
+.confirm-note { padding-top: 10px; border-top: 1px solid var(--line); }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.confirm-actions button { padding: 6px 14px; min-width: 84px; }
 .detail { display: grid; grid-template-columns: minmax(0, 1fr) 360px; height: 100%; outline: none; }
 .stage { position: relative; background: #0d0d0d; display: grid; place-items: center; min-height: 280px; min-width: 0; overflow: hidden; }
 .stage-media { display: grid; place-items: center; width: 100%; height: 100%; min-height: 0; }
@@ -328,7 +337,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .tag button { border: 0; background: none; padding: 0 0 0 2px; font-size: 10px; color: var(--muted); }
 .tag.system { color: var(--accent); cursor: pointer; }
 .tags .inline-form input { padding: 2px 8px; border-radius: 99px; font-size: 12px; width: 8em; }
-.row { display: flex; gap: 8px; align-items: center; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row button, .row a { white-space: nowrap; }
 .push { margin-left: auto; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
 dt { color: var(--muted); }
@@ -354,7 +364,7 @@ summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .main { padding: 0 14px 110px; }
   .topbar { margin: 0 -14px; padding: 10px 14px; }
   .now-stage { display: none; }
-  dialog { height: auto; }
+  dialog { height: fit-content; }
   .detail { grid-template-columns: 1fr; height: auto; max-height: 92vh; overflow-y: auto; }
   .stage-media > img, .stage-media > video { max-height: 60vh; }
 }

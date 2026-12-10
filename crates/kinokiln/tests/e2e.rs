@@ -575,6 +575,83 @@ async fn gallery_library_views() {
     e.daemon.stop().await.unwrap();
 }
 
+/// Emptying the Trash deletes files for good, but only trashed assets, and never one a
+/// character (or a draft, or a waiting job) still uses.
+#[tokio::test(flavor = "multi_thread")]
+async fn emptying_the_trash_frees_disk_and_keeps_what_is_in_use() {
+    let e = env().await;
+    let c = &e.client;
+    let made = |j: Value| j["assets"][0].clone();
+    let done = |id: String| async move {
+        let j = wait_status(c, &id, &["succeeded", "failed"], Duration::from_secs(60)).await;
+        assert_eq!(j["status"], "succeeded", "{j}");
+        j
+    };
+    let id = |a: &Value| a["id"].as_str().unwrap().to_string();
+    let path = |a: &Value| std::path::PathBuf::from(a["path"].as_str().unwrap());
+    let live = made(done(submit(c, fake("a lighthouse", json!({}))).await).await);
+    let reject = made(done(submit(c, fake("a harbour", json!({}))).await).await);
+    let face = made(done(submit(c, fake("a portrait", json!({}))).await).await);
+    let edit = json!({ "kind": "image.edit", "engine": "fake",
+        "params": { "instruction": "make it night", "steps": 2, "step_delay": 0.0 },
+        "inputs": [{ "asset": id(&reject), "role": "init" }] });
+    let night = made(done(submit(c, edit).await).await);
+    c.post_value(
+        "/api/characters",
+        &json!({ "name": "Maya", "refs": [{ "asset": id(&face) }] }),
+    )
+    .await
+    .unwrap();
+    for a in [&reject, &face] {
+        c.patch_value(
+            &format!("/api/assets/{}", id(a)),
+            &json!({ "deleted": true }),
+        )
+        .await
+        .unwrap();
+    }
+    let purge = |body: Value| async move { c.post_value("/api/trash/purge", &body).await.unwrap() };
+
+    // A dry run says what would go and what stays, and touches nothing.
+    let plan = purge(json!({ "dry_run": true })).await;
+    assert_eq!(plan["ids"], json!([id(&reject)]), "{plan}");
+    assert!(plan["bytes"].as_u64().unwrap() > 0, "{plan}");
+    assert_eq!(
+        plan["kept"],
+        json!([{ "id": id(&face), "used_by": "the character Maya" }])
+    );
+    assert!(path(&reject).exists());
+
+    // Asking for something that is not in the Trash deletes nothing.
+    let none = purge(json!({ "ids": [id(&live)] })).await;
+    assert_eq!(none["count"], 0, "{none}");
+    assert!(path(&live).exists());
+
+    let gone = purge(json!({})).await;
+    assert_eq!(gone["count"], 1, "{gone}");
+    assert_eq!(gone["bytes"], plan["bytes"]);
+    assert!(!path(&reject).exists() && !path(&reject).with_extension("json").exists());
+    assert!(
+        path(&face).exists(),
+        "the character still needs its reference"
+    );
+    assert!(
+        c.get_value(&format!("/api/assets/{}", id(&reject)))
+            .await
+            .is_err()
+    );
+    // What was made from it stays, and no longer lists it.
+    let detail = c
+        .get_value(&format!("/api/assets/{}", id(&night)))
+        .await
+        .unwrap();
+    assert_eq!(detail["parents"], json!([]), "{detail}");
+    let counts = c.get_value("/api/library").await.unwrap();
+    assert_eq!(counts["trash"], 1, "{counts}");
+    assert_eq!(counts["all"], 2, "{counts}");
+    e.daemon.stop().await.unwrap();
+}
+
 fn text_of(r: &CallToolResult) -> Value {
     let t = r
         .content

@@ -45,6 +45,9 @@ interface through the `kinokiln` MCP server.
   - `daemon/submit.rs` - request -> job (engine choice, licence gating, params, seed).
   - `daemon/characters.rs` - saving characters; turning them into references + prompt text.
   - `daemon/projects.rs` - drafts: saved assembly timelines, JSON Patch edits, versions.
+  - `daemon/trash.rs` - emptying the Trash: deletes trashed assets and their files for
+    good, keeping what a draft, a character or a waiting job still uses. Gallery only
+    (`POST /api/trash/purge`); there is deliberately no MCP tool for it.
   - `daemon/assemble.rs` - `video.assemble` jobs: validation, auto-transcription for
     captions, rendering (no model worker).
   - `daemon/api.rs` + `daemon/gallery/` - HTTP API and the gallery page: plain HTML, CSS and

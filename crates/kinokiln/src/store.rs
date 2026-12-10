@@ -647,6 +647,39 @@ impl Store {
         self.get_asset(id)
     }
 
+    /// Everything in the Trash, in the order it was put there.
+    pub fn trashed_assets(&self) -> anyhow::Result<Vec<Asset>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {ASSET_COLS} FROM assets WHERE deleted_at IS NOT NULL ORDER BY deleted_at"
+        ))?;
+        let rows = stmt.query_map([], asset_from_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Forget trashed assets for good: their rows, and their lineage in both directions.
+    /// Assets that are not in the Trash are left alone. Returns how many went.
+    pub fn purge_assets(&self, ids: &[String]) -> anyhow::Result<usize> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut gone = 0;
+        for id in ids {
+            let n = tx.execute(
+                "DELETE FROM assets WHERE id = ?1 AND deleted_at IS NOT NULL",
+                [id],
+            )?;
+            if n > 0 {
+                tx.execute(
+                    "DELETE FROM asset_parents WHERE child = ?1 OR parent = ?1",
+                    [id],
+                )?;
+                gone += n;
+            }
+        }
+        tx.commit()?;
+        Ok(gone)
+    }
+
     /// Set one key of an asset's `meta` (e.g. its transcript).
     pub fn set_asset_meta(&self, id: &str, key: &str, value: &Value) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
@@ -1097,6 +1130,42 @@ mod tests {
             s.get_job(&b.id).unwrap().unwrap().status,
             JobStatus::Interrupted
         );
+    }
+
+    #[test]
+    fn purging_forgets_trashed_assets_and_their_lineage() {
+        let s = Store::open_in_memory().unwrap();
+        let frame = asset(None, "a start frame", &[]);
+        s.insert_asset(&frame, &[]).unwrap();
+        let clip = asset(None, "the clip made from it", &[]);
+        let made_from = |a: &Asset| InputRef {
+            asset_id: a.id.clone(),
+            role: "init".into(),
+        };
+        s.insert_asset(&clip, &[made_from(&frame)]).unwrap();
+        let cut = asset(None, "a cut of the clip", &[]);
+        s.insert_asset(&cut, &[made_from(&clip)]).unwrap();
+        let trash = AssetUpdate {
+            deleted: Some(true),
+            ..Default::default()
+        };
+        s.update_asset(&clip.id, &trash).unwrap();
+        let in_trash = |s: &Store| {
+            let trashed = s.trashed_assets().unwrap();
+            trashed.into_iter().map(|a| a.id).collect::<Vec<_>>()
+        };
+        assert_eq!(in_trash(&s), [clip.id.as_str()]);
+
+        // Only what is in the Trash goes, whatever is asked for.
+        let all = [frame.id.clone(), clip.id.clone(), "a_missing".to_string()];
+        assert_eq!(s.purge_assets(&all).unwrap(), 1);
+        assert!(s.get_asset(&clip.id).unwrap().is_none());
+        assert!(s.get_asset(&frame.id).unwrap().is_some());
+        assert!(in_trash(&s).is_empty());
+        // Both sides of its lineage forget it.
+        assert!(s.children(&frame.id).unwrap().is_empty());
+        assert!(s.parents(&cut.id).unwrap().is_empty());
+        assert_eq!(s.purge_assets(&all).unwrap(), 0, "nothing left to purge");
     }
 
     #[test]

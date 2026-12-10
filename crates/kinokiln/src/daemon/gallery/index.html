@@ -50,6 +50,7 @@
             <option value="rating">Best rated</option>
           </select>
           <input type="range" id="size" min="110" max="340" step="10" aria-label="Thumbnail size" title="Thumbnail size">
+          <button id="empty-trash" class="danger" hidden>Empty Trash…</button>
         </div>
       </div>
 
@@ -82,6 +83,7 @@
     </form>
     <button id="sel-trash" class="danger">Move to Trash</button>
     <button id="sel-restore" hidden>Put back</button>
+    <button id="sel-purge" class="danger" hidden>Delete permanently…</button>
     <span class="sep"></span>
     <button class="icon" id="sel-clear" aria-label="Clear the selection">✕</button>
   </div>
@@ -108,6 +110,7 @@
           <button id="d-copy">Copy path</button>
           <a id="d-open" target="_blank" rel="noopener">Open file</a>
           <button id="d-trash" class="danger push"></button>
+          <button id="d-purge" class="danger" hidden>Delete permanently…</button>
         </div>
         <div id="d-lineage"></div>
         <dl id="d-facts"></dl>
@@ -117,6 +120,18 @@
         </details>
       </section>
     </div>
+  </dialog>
+
+  <dialog id="confirm" class="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <p id="confirm-note" class="confirm-note" hidden></p>
+      <div class="confirm-actions">
+        <button value="cancel" id="confirm-cancel" autofocus>Cancel</button>
+        <button value="ok" id="confirm-ok" class="destructive"></button>
+      </div>
+    </form>
   </dialog>
 
   <script src="/app.js"></script>

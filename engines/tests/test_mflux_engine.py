@@ -11,8 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from kinokiln_worker.base import Cancelled, LoadContext, RunContext
-from kinokiln_worker.engines.mflux_image import SeedVR2Engine, ZImageTurboEngine
+from kinokiln_worker.base import Cancelled, Input, LoadContext, RunContext
+from kinokiln_worker.engines.mflux_image import Flux2KleinEngine, SeedVR2Engine, ZImageTurboEngine
 
 MANIFESTS = Path(__file__).resolve().parents[1] / "manifest"
 PARAMS = {"prompt": "a lighthouse", "seed": 3, "width": 64, "height": 64}
@@ -39,6 +39,7 @@ class StubModel:
         self.generated = 0
 
     def generate_image(self, **kw):
+        self.asked = kw
         if self.cancel is not None:
             self.cancel.set()
             # What mflux does each step: the reporter is the cancel point.
@@ -134,6 +135,65 @@ def test_low_memory_engine_lets_go_after_a_failure_or_a_cancel(rig):
     with pytest.raises(Cancelled):
         eng.run("t2i", PARAMS, [], rig.ctx)
     assert eng.model is None and eng.reporter.ctx is None
+
+
+@pytest.fixture
+def klein(rig, monkeypatch):
+    """A FLUX.2 klein engine whose two mflux pipelines are stubs that record their use."""
+    opened = []
+
+    def pipeline(kind):
+        def open_(model_path, model_config, **loras):  # noqa: ARG001
+            opened.append(kind)
+            model = StubModel(())
+            model.kind = kind
+            return model
+
+        return open_
+
+    variants = types.ModuleType("mflux.models.flux2.variants")
+    variants.Flux2Klein, variants.Flux2KleinEdit = pipeline("text"), pipeline("edit")
+    for name in ("mflux.models", "mflux.models.flux2"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, variants.__name__, variants)
+
+    def make(low_memory):
+        eng = Flux2KleinEngine({"id": "flux2-klein-4b", "mflux": {"low_memory": low_memory}})
+        monkeypatch.setattr(eng, "_is_saved", lambda: True)
+        monkeypatch.setattr(eng, "_model_config", lambda: None)
+        return eng
+
+    return SimpleNamespace(make=make, opened=opened, ctx=rig.ctx)
+
+
+def test_flux_text_to_image_without_references_uses_the_text_pipeline(klein, tmp_path):
+    """mflux's edit pipeline fails with no image, so plain text-to-image must not use it."""
+    eng = klein.make(low_memory=True)
+    asked = []
+    real_attach = eng._attach
+    eng._attach = lambda model: (asked.append(model), real_attach(model))
+
+    assert eng.run("t2i", PARAMS, [], klein.ctx)[0].path.exists()
+    ref = Input(tmp_path / "face.png", "reference")
+    assert eng.run("t2i", PARAMS, [ref], klein.ctx)[0].path.exists()
+
+    assert klein.opened == ["text", "edit"]
+    text, edit = (m.asked for m in asked)
+    assert "image_paths" not in text and "image_path" not in text
+    assert edit["image_paths"] == [str(ref.path)]
+    assert text["width"] == edit["width"] == 64
+
+
+def test_flux_kept_in_memory_reopens_only_when_the_pipeline_changes(klein, tmp_path):
+    eng = klein.make(low_memory=False)
+    eng.load(LoadContext("flux2-klein-4b", {}, Channel()))
+    ref = Input(tmp_path / "face.png", "reference")
+    eng.run("t2i", PARAMS, [ref], klein.ctx)
+    assert klein.opened == ["edit"], "the pipeline it loads with serves jobs that have images"
+    eng.run("t2i", PARAMS, [], klein.ctx)
+    eng.run("t2i", PARAMS, [], klein.ctx)
+    assert klein.opened == ["edit", "text"]
+    assert eng.model.kind == "text" and eng.model.generated == 2
 
 
 def test_low_memory_is_off_unless_the_manifest_asks(rig):

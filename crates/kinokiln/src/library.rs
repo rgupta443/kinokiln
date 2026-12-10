@@ -237,6 +237,35 @@ impl Library {
         Ok(self.import(&path, None, vec![])?.id)
     }
 
+    /// The files that are one asset's alone: its media, sidecar, thumbnail and preview.
+    /// Anything outside the Kinokiln home is left out, so it can never be removed.
+    fn files(&self, asset: &Asset) -> Vec<PathBuf> {
+        let media = PathBuf::from(&asset.path);
+        let mut files = vec![media.with_extension("json"), media];
+        files.extend(asset.thumb.iter().chain(&asset.preview).map(PathBuf::from));
+        files.retain(|f| self.paths.is_within_home(f));
+        files
+    }
+
+    /// Disk space an asset's files take.
+    pub fn size_on_disk(&self, asset: &Asset) -> u64 {
+        let size = |f: &PathBuf| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+        self.files(asset).iter().map(size).sum()
+    }
+
+    /// Delete an asset's files (its row is the store's business). Returns the space freed.
+    pub fn remove_files(&self, asset: &Asset) -> u64 {
+        let mut freed = 0;
+        for f in self.files(asset) {
+            let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+            match std::fs::remove_file(&f) {
+                Ok(()) => freed += size,
+                Err(e) => tracing::warn!("could not delete {}: {e}", f.display()),
+            }
+        }
+        freed
+    }
+
     fn write_sidecar(&self, dest: &Path, asset: &Asset, prov: &Provenance) -> anyhow::Result<()> {
         let sidecar = dest.with_extension("json");
         let body = json!({
@@ -288,6 +317,39 @@ mod tests {
         let again = lib.import(&src, None, vec![]).unwrap();
         assert_eq!(a.id, again.id);
         assert!(lib.import(Path::new("relative.png"), None, vec![]).is_err());
+    }
+
+    #[test]
+    fn removing_an_asset_takes_its_files_and_nothing_outside_the_home() {
+        let (home, lib) = lib();
+        let a = lib
+            .import(&png(home.path(), "in.png", 10), None, vec![])
+            .unwrap();
+        let media = PathBuf::from(&a.path);
+        let files = [
+            media.clone(),
+            media.with_extension("json"),
+            PathBuf::from(a.thumb.as_ref().unwrap()),
+            PathBuf::from(a.preview.as_ref().unwrap()),
+        ];
+        let on_disk: u64 = files.iter().map(|f| f.metadata().unwrap().len()).sum();
+        assert_eq!(lib.size_on_disk(&a), on_disk);
+        assert_eq!(lib.remove_files(&a), on_disk);
+        assert!(files.iter().all(|f| !f.exists()));
+        assert_eq!(lib.remove_files(&a), 0, "already gone");
+
+        // A record that points outside the home (a hand-edited database, say) frees nothing.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let outside = png(elsewhere.path(), "mine.png", 30);
+        let stray = Asset {
+            path: path_str(&outside),
+            thumb: None,
+            preview: None,
+            ..a
+        };
+        assert_eq!(lib.size_on_disk(&stray), 0);
+        assert_eq!(lib.remove_files(&stray), 0);
+        assert!(outside.exists());
     }
 
     #[test]

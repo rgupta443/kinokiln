@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_stream::wrappers::BroadcastStream;
 
-use super::{ApiError, Shared, characters, projects, submit};
+use super::{ApiError, Shared, characters, projects, submit, trash};
 use crate::models::{AssetDetail, CharacterSave, JobStatus, NewJob, Status};
 use crate::presets::Preset;
 use crate::store::{AssetQuery, AssetSort, AssetUpdate};
@@ -45,6 +45,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/library", get(library))
         .route("/api/assets/import", post(import_asset))
         .route("/api/assets/{id}", get(get_asset).patch(update_asset))
+        .route("/api/trash/purge", post(purge_trash))
         .route("/api/presets", get(list_presets))
         .route("/api/characters", get(list_characters).post(save_character))
         .route("/api/characters/{id}", get(get_character))
@@ -442,6 +443,27 @@ async fn update_asset(
         .ok_or_else(|| ApiError::not_found(format!("asset {id} not found")))?;
     s.emit_asset(&asset);
     Ok(Json(json!({ "asset": asset })))
+}
+
+#[derive(Deserialize)]
+struct PurgeBody {
+    /// Which trashed assets; everything in the Trash when left out.
+    ids: Option<Vec<String>>,
+    /// Only report what would go, and how much space it takes.
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// Delete what is in the Trash for good. Assets outside the Trash are never touched, and
+/// those a draft, a character or a waiting job still uses are kept and listed.
+async fn purge_trash(
+    State(s): State<AppState>,
+    Json(b): Json<PurgeBody>,
+) -> ApiResult<trash::Purge> {
+    let done = tokio::task::spawn_blocking(move || trash::purge(&s, b.ids.as_deref(), b.dry_run))
+        .await
+        .map_err(|e| ApiError::from(anyhow::anyhow!("purge task: {e}")))??;
+    Ok(Json(done))
 }
 
 #[derive(Deserialize)]

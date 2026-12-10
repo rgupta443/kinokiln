@@ -103,6 +103,8 @@ class MfluxEngine(Engine):
         self.low_memory = bool(cfg.get("low_memory", False))
         self.model = None
         self.loaded_loras: tuple = ()
+        # Which of the engine's pipelines the open model is (see `pipeline_for`).
+        self.pipeline = ""
         self.reporter = _StepReporter()
 
     # -- weights ---------------------------------------------------------------------
@@ -139,7 +141,13 @@ class MfluxEngine(Engine):
         """Let go of the model: what MemorySaver left of it is no use to the next job."""
         self.model = None
         self.loaded_loras = ()
+        self.pipeline = ""
         _free_mlx()
+
+    def pipeline_for(self, task: str, inputs: list[Input]) -> str:  # noqa: ARG002
+        """The pipeline a job needs, for engines whose model comes in more than one
+        (FLUX.2 klein). `_construct` builds `self.pipeline`; "" is the default one."""
+        return ""
 
     def load(self, ctx: LoadContext) -> None:
         if self.low_memory:
@@ -150,16 +158,17 @@ class MfluxEngine(Engine):
             ctx.progress(1, 1, "loading model")
         # else: not pulled yet; only a `pull` job can run, and it loads as it goes.
 
-    def ensure_model(self, ctx: RunContext, loras: tuple) -> None:
-        if self.model is not None and loras == self.loaded_loras:
+    def ensure_model(self, ctx: RunContext, loras: tuple, pipeline: str = "") -> None:
+        if self.model is not None and (loras, pipeline) == (self.loaded_loras, self.pipeline):
             return
         if not self._is_saved():
             raise RuntimeError(f"{self.id} is not installed; run engines_pull first")
         if self.model is not None:
-            ctx.log(f"reloading {self.id} with LoRAs {loras}")
+            ctx.log(f"reloading {self.id} with LoRAs {loras}" + (f" as {pipeline}" if pipeline else ""))
             self.model = None
             _free_mlx()
         ctx.progress(0, 1, "loading model" + (" with LoRAs" if loras else ""))
+        self.pipeline = pipeline
         self._attach(self._construct(from_saved=True, loras=loras))
         self.loaded_loras = loras
 
@@ -200,7 +209,7 @@ class MfluxEngine(Engine):
     def run(self, task: str, params: dict[str, Any], inputs: list[Input], ctx: RunContext) -> list[Output]:
         if task == "pull":
             return self.pull(ctx)
-        self.ensure_model(ctx, self.lora_key(params))
+        self.ensure_model(ctx, self.lora_key(params), self.pipeline_for(task, inputs))
         self.reporter.ctx = ctx
         try:
             return self.generate(task, params, inputs, ctx)
@@ -265,17 +274,25 @@ class ZImageTurboEngine(MfluxEngine):
 
 
 class Flux2KleinEngine(MfluxEngine):
-    """FLUX.2 klein through the edit pipeline: with no images it is plain text-to-image;
-    with images it edits the first and uses the rest as references."""
+    """FLUX.2 klein. With images it runs mflux's edit pipeline, which edits the first and
+    uses the rest as references. That pipeline cannot run without an image (it joins the
+    latents to image latents that are not there), so plain text-to-image runs mflux's
+    text-to-image pipeline instead: the same saved weights, opened as the other class."""
 
     variant = "flux2_klein_4b"
+    TEXT = "text-to-image"
+
+    def pipeline_for(self, task, inputs):
+        with_images = task == "edit" or any(i.role in ("init", "reference") for i in inputs)
+        return "" if with_images else self.TEXT
 
     def _construct(self, *, from_saved: bool, loras: tuple = ()):
-        from mflux.models.flux2.variants import Flux2KleinEdit
+        from mflux.models.flux2.variants import Flux2Klein, Flux2KleinEdit
 
+        cls = Flux2Klein if self.pipeline == self.TEXT else Flux2KleinEdit
         if from_saved:
-            return Flux2KleinEdit(model_path=str(self.saved_dir), model_config=self._model_config(), **_lora_kwargs(loras))
-        return Flux2KleinEdit(quantize=self.bits, model_config=self._model_config())
+            return cls(model_path=str(self.saved_dir), model_config=self._model_config(), **_lora_kwargs(loras))
+        return cls(quantize=self.bits, model_config=self._model_config())
 
     def _construct_for_pull(self):
         # Flux2KleinEdit has no save_model(); the text-to-image class loads the same
@@ -301,10 +318,12 @@ class Flux2KleinEngine(MfluxEngine):
         elif task == "t2i":
             width, height = int(params["width"]), int(params["height"])
             prompt = params["prompt"]
-            image_paths = refs or None
+            image_paths = refs
         else:
             raise ValueError(f"{self.id} cannot do {task!r}")
         started = time.monotonic()
+        # The text-to-image pipeline takes no images; ensure_model opened it when there are none.
+        images = {"image_paths": image_paths} if self.pipeline != self.TEXT else {}
         image = self.model.generate_image(
             seed=seed,
             prompt=prompt,
@@ -312,7 +331,7 @@ class Flux2KleinEngine(MfluxEngine):
             width=width,
             height=height,
             guidance=float(params.get("guidance", 1.0)),
-            image_paths=image_paths,
+            **images,
         )
         meta = {"seed": seed, "steps": steps, "quantize": self.bits, "references": len(refs),
                 "denoise_s": round(time.monotonic() - started, 2)}

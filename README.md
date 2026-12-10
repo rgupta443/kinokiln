@@ -81,6 +81,12 @@ what was made:
 - Click a tile's circle (or shift-click for a range, or "Select" beside a day) to act on
   many at once: star, tag, or move to the Trash. Deleting can be undone, and the Trash
   keeps the files so anything can be put back.
+- "Empty Trash" (or "Delete permanently" on a selection in the Trash) deletes the files
+  from disk and says first how much space that frees. It cannot be undone, and it is only
+  in the gallery: the MCP tools can move things to the Trash but never empty it. Anything
+  a draft, a character or a waiting job still uses stays in the Trash and is named, so
+  emptying it cannot break a later render; a finished result just stops listing a deleted
+  piece under "Made from".
 - A tile opens the details: play it, give it a title, rate it, add or remove tags, see what
   it was made from and what used it, and step through the library with the arrow keys.
 - The job in progress shows above the library with its progress and a Cancel button;
