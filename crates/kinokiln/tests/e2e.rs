@@ -847,6 +847,54 @@ async fn mcp_tools_end_to_end() {
     e.daemon.stop().await.unwrap();
 }
 
+/// A daemon restarted on the same port still answers, but with a new token. The MCP server
+/// has to read it again rather than fail every write from then on.
+#[tokio::test(flavor = "multi_thread")]
+async fn mcp_follows_a_daemon_restarted_on_the_same_port() {
+    let e = env().await;
+    let port = e.client.info.port;
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let server = KinokilnMcp::new(e.paths.clone(), false);
+    tokio::spawn(async move {
+        let running = server.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let client = ().serve(client_io).await.unwrap();
+    let generate = || async {
+        client
+            .call_tool(
+                CallToolRequestParams::new("image_generate").with_arguments(args(json!({
+                    "prompt": "a red fox in snow", "engine": "fake",
+                    "params": { "steps": 2, "step_delay": 0.0 }, "wait_s": 60,
+                }))),
+            )
+            .await
+            .unwrap()
+    };
+
+    let r = generate().await;
+    assert_ne!(r.is_error, Some(true), "{:?}", text_of(&r));
+
+    e.daemon.stop().await.unwrap();
+    let cfg = Config {
+        port,
+        cancel_grace_s: 2,
+        ..Config::default()
+    };
+    let daemon = daemon::start_with(e.paths.clone(), cfg, Arc::new(sysmem::Os))
+        .await
+        .unwrap();
+    let again = DaemonClient::connect(&e.paths, false).await.unwrap();
+    assert_eq!(again.info.port, port);
+    assert_ne!(again.info.token, e.client.info.token);
+
+    let r = generate().await;
+    assert_ne!(r.is_error, Some(true), "{:?}", text_of(&r));
+
+    client.cancel().await.unwrap();
+    daemon.stop().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn characters_end_to_end() {
     let e = env().await;
@@ -1601,6 +1649,190 @@ async fn audio_end_to_end() {
             r.content
         );
     }
+}
+
+/// A small scene: a block that slides right for a second, then rests for half a second.
+const MOTION_SCENE: &str = r##"<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; width: 640px; height: 360px; overflow: hidden; background: #101820; }
+  .scene { position: absolute; inset: 0; }
+  #box { position: absolute; left: 40px; top: 140px; width: 80px; height: 80px; background: #f2aa4c; }
+  h1 { position: absolute; left: 40px; top: 30px; margin: 0; font: 600 40px sans-serif; color: #fff; }
+</style></head><body>
+<div class="scene" id="one"><h1>Sliding block</h1><div id="box"></div></div>
+<script>
+  K.film(1500, () => {
+    const words = K.split("#one h1");
+    K.scene("#one", 0, 1500, (u) => {
+      K.rise(words, u, 0, { dur: 300 });
+      K.set(K.$("#box"), { x: K.lerp(0, 440, K.p(u, 0, 1000)) });
+    });
+  });
+</script></body></html>"##;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn motion_end_to_end() {
+    if kinokiln::motion::chrome::find(None).is_none() {
+        eprintln!("skipped: no Chrome, Chromium, Edge or Brave to render with");
+        return;
+    }
+    let e = env().await;
+    let (server_io, client_io) = tokio::io::duplex(1 << 22);
+    let server = KinokilnMcp::new(e.paths.clone(), false);
+    tokio::spawn(async move {
+        let running = server.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let client = ().serve(client_io).await.unwrap();
+    let call = |a: Value| {
+        let client = &client;
+        async move {
+            client
+                .call_tool(CallToolRequestParams::new("video_motion").with_arguments(args(a)))
+                .await
+                .unwrap()
+        }
+    };
+    let dir = tempfile::tempdir().unwrap();
+    // A folder name that needs escaping in a file URL.
+    let folder = dir.path().join("my film #1");
+    std::fs::create_dir_all(&folder).unwrap();
+    let scene = folder.join("scene.html");
+    std::fs::write(&scene, MOTION_SCENE).unwrap();
+    let size = json!({ "scene": scene, "width": 640, "height": 360 });
+    let with = |extra: Value| {
+        let mut v = size.clone();
+        v.as_object_mut().unwrap().extend(args(extra));
+        v
+    };
+
+    // Stills: a sheet at once, nothing in the library. Times past the end are the end.
+    let r = call(with(json!({ "stills_at": [0.0, 0.5, 9.0] }))).await;
+    assert_ne!(r.is_error, Some(true), "{:?}", text_of(&r));
+    let body = text_of(&r);
+    assert_eq!(body["duration_s"], 1.5, "{body}");
+    assert_eq!(body["times_s"], json!([0.0, 0.5, 1.499]), "{body}");
+    assert_eq!(body["warnings"], json!([]), "{body}");
+    assert!(body.get("jpeg_base64").is_none());
+    assert_eq!(images_of(&r), 1);
+    let lib = e.client.get_value("/api/assets").await.unwrap();
+    assert_eq!(lib["assets"].as_array().unwrap().len(), 0, "{lib}");
+
+    // The render: a silent H.264 video of the film's length, in the library.
+    let r = call(with(json!({ "title": "Sliding block", "wait_s": 120 }))).await;
+    let body = text_of(&r);
+    assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+    let a = &body["jobs"][0]["assets"][0];
+    assert_eq!(a["kind"], "video", "{body}");
+    assert_eq!(
+        (a["width"].as_u64(), a["height"].as_u64()),
+        (Some(640), Some(360))
+    );
+    assert_eq!(a["duration_s"], 1.5, "{body}");
+    assert_eq!(a["has_audio"], false, "{body}");
+    assert_eq!(a["commercial_ok"], true, "{body}");
+    // 45 frames; in the last 15 nothing moves, so they are captured twice, not six times.
+    assert_eq!(a["motion"]["frames"], 45, "{body}");
+    assert_eq!(a["motion"]["still_frames"], 15, "{body}");
+    assert!(a.get("warnings").is_none(), "{body}");
+    let id = a["asset_id"].as_str().unwrap();
+    let detail = e
+        .client
+        .get_value(&format!("/api/assets/{id}"))
+        .await
+        .unwrap();
+    assert_eq!(detail["title"], "Sliding block", "{detail}");
+    assert_eq!(detail["origin"], "motion", "{detail}");
+
+    // The block moves: frames a third of a second apart differ, and motion blur smears it
+    // (the sharp render has only the two flat colours along the block's row).
+    let frame = |path: String, t: f64| {
+        kinokiln::video::frame_at(std::path::Path::new(&path), t)
+            .unwrap()
+            .to_rgb8()
+    };
+    let path = a["path"].as_str().unwrap().to_string();
+    let (early, mid) = (frame(path.clone(), 0.2), frame(path.clone(), 0.5));
+    assert_ne!(early.as_raw(), mid.as_raw());
+    let mixed = |img: &image::RgbImage| {
+        (0..640)
+            .filter(|x| {
+                let r = img.get_pixel(*x, 180)[0];
+                (60..200).contains(&r)
+            })
+            .count()
+    };
+    let r = call(with(
+        json!({ "motion_blur": 0, "from_s": 0.4, "to_s": 0.6, "wait_s": 120 }),
+    ))
+    .await;
+    let body = text_of(&r);
+    assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+    let part = &body["jobs"][0]["assets"][0];
+    assert_eq!(part["motion"]["frames"], 6, "{body}");
+    let sharp = frame(part["path"].as_str().unwrap().to_string(), 0.1);
+    assert!(
+        mixed(&mid) > mixed(&sharp) + 4,
+        "{} vs {}",
+        mixed(&mid),
+        mixed(&sharp)
+    );
+
+    // A draft is half the size.
+    let r = call(with(json!({ "draft": true, "to_s": 0.5, "wait_s": 120 }))).await;
+    let body = text_of(&r);
+    let draft = &body["jobs"][0]["assets"][0];
+    assert_eq!(
+        (draft["width"].as_u64(), draft["height"].as_u64()),
+        (Some(320), Some(180)),
+        "{body}"
+    );
+
+    // Mistakes come back at once, in words.
+    let r = call(json!({ "scene": folder.join("missing.html") })).await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(
+        text_of(&r).to_string().contains("does not exist"),
+        "{:?}",
+        text_of(&r)
+    );
+
+    // A scene whose script throws fails with the script's own error, and one that reports
+    // a missing file still renders, with a warning.
+    let broken = folder.join("broken.html");
+    std::fs::write(
+        &broken,
+        MOTION_SCENE.replace("K.split(\"#one h1\")", "K.split(nowhere)"),
+    )
+    .unwrap();
+    let r = call(json!({ "scene": broken, "width": 640, "height": 360, "stills_at": [0.2] })).await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(
+        text_of(&r).to_string().contains("nowhere is not defined"),
+        "{:?}",
+        text_of(&r)
+    );
+
+    let lacking = folder.join("lacking.html");
+    std::fs::write(
+        &lacking,
+        MOTION_SCENE.replace("<div id=\"box\">", "<img src=\"logo.png\"><div id=\"box\">"),
+    )
+    .unwrap();
+    let r =
+        call(json!({ "scene": lacking, "width": 640, "height": 360, "stills_at": [0.2] })).await;
+    let body = text_of(&r);
+    assert_ne!(r.is_error, Some(true), "{body}");
+    assert!(body["warnings"].to_string().contains("logo.png"), "{body}");
+
+    // Nothing is left running or lying around.
+    let left: Vec<_> = std::fs::read_dir(e.paths.tmp())
+        .map(|d| d.flatten().map(|f| f.file_name()).collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "{left:?}");
+
+    client.cancel().await.unwrap();
+    e.daemon.stop().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

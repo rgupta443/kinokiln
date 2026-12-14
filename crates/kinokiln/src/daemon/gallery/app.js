@@ -105,7 +105,7 @@ const dayLabel = (ts) => {
 
 // What a job without a prompt is doing, in words.
 const JOB_NAMES = {
-  "audio.transcribe": "Transcribe audio", "video.lipsync": "Lip-sync a video", "image.transform": "Transform an image",
+  "audio.transcribe": "Transcribe audio", "video.lipsync": "Lip-sync a video", "video.motion": "Render motion graphics", "image.transform": "Transform an image",
   upscale: "Upscale an image", remove_background: "Remove a background", crop: "Crop an image", resize: "Resize an image",
 };
 const jobName = (j) => (j.kind === "engine.pull" ? `Install ${j.engine || "an engine"}` : JOB_NAMES[j.params?.op] || JOB_NAMES[j.kind] || j.kind);

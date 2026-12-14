@@ -8,7 +8,7 @@ interface through the `kinokiln` MCP server.
 
 - Tools are on the `kinokiln` MCP server: `image_generate`, `image_edit`, `image_transform`,
   `video_generate`, `video_lipsync`, `speech_generate`, `music_generate`, `audio_transcribe`,
-  `video_assemble`, `jobs_wait`,
+  `video_assemble`, `video_motion`, `jobs_wait`,
   `jobs_list`, `jobs_cancel`, `assets_*`, `characters_list`, `character_save`,
   `projects_list`, `project_update`,
   `engines_list`, `presets_list`, `status`.
@@ -27,6 +27,10 @@ interface through the `kinokiln` MCP server.
   seconds. Read the result's `warnings`. Pass `project` to keep an edit as a draft and
   revise it later with a JSON `patch` (`projects_list`, `project_update`; every render is
   a version). See the `kinokiln-edit` skill.
+- Motion graphics (product demos, launch films, animated titles and UI) come from
+  `video_motion`: a film written as an HTML scene and rendered by headless Chrome, silent;
+  `stills_at` returns chosen moments at once for checking a scene. Music and voice-over
+  are added with `video_assemble`. See the `kinokiln-motion` skill.
 - Generation is queued and runs one job at a time. Calls wait up to `wait_s` (default 60 s);
   if a job is still running, call `jobs_wait` with the returned ids instead of resubmitting.
 - Pass files as asset ids (`a_...`) or absolute paths; paths are imported automatically.
@@ -50,6 +54,8 @@ interface through the `kinokiln` MCP server.
     (`POST /api/trash/purge`); there is deliberately no MCP tool for it.
   - `daemon/assemble.rs` - `video.assemble` jobs: validation, auto-transcription for
     captions, rendering (no model worker).
+  - `daemon/motion.rs` - `video.motion` jobs (no model worker) and the stills endpoint
+    (`POST /api/motion/stills`, outside the queue).
   - `daemon/api.rs` + `daemon/gallery/` - HTTP API and the gallery page: plain HTML, CSS and
     JS, plus `logo.svg` (the mark, also the favicon; `assets/icon.svg` is its app-icon
     form). Release builds embed them; a debug build reads them from the source tree on
@@ -60,6 +66,11 @@ interface through the `kinokiln` MCP server.
   - `edit/` - assembly: timeline types (`timeline.rs`, the MCP schema), layout
     (`plan.rs`), ffmpeg graphs (`ffmpeg.rs`), caption chunking, text drawing and the text
     layer (`captions.rs`, `text.rs`, `overlay.rs`). Pure apart from ffmpeg, and unit tested.
+  - `motion/` - rendering a scene page to video: `chrome.rs` starts headless Chrome on a
+    throwaway profile and speaks the DevTools protocol over a pipe; `mod.rs` captures
+    frames on several pages, averages captures into motion blur and feeds ffmpeg;
+    `kit.js` is the helper library (`K`) injected into every scene, and is documented in
+    the `kinokiln-motion` skill: change them together.
 - `engines/` - Python (uv, 3.12) model workers. `manifest/*.toml` declares each engine;
   `src/kinokiln_worker/engines/*.py` implements it. Engines whose dependencies clash with
   the shared environment get their own uv project in `engines/envs/<name>` (manifest

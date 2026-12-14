@@ -205,6 +205,21 @@ async fn doctor(paths: &Paths) -> anyhow::Result<()> {
         ffmpeg.is_ok_and(|o| o.status.success()),
         "ffmpeg on PATH".into(),
     );
+    // Only motion graphics need a browser, so a missing one is a note, not a failure.
+    match (
+        crate::motion::chrome::find(cfg.chrome.as_deref()),
+        &cfg.chrome,
+    ) {
+        (Some(p), _) => println!("ok   browser for motion graphics: {}", p.display()),
+        (None, Some(p)) => check(
+            false,
+            format!("browser for motion graphics: {p} (chrome in config.toml) does not exist"),
+        ),
+        (None, None) => println!(
+            "note no browser for motion graphics (video_motion): install Chrome, Chromium, Edge \
+             or Brave, or set chrome in config.toml"
+        ),
+    }
     match Registry::load(&paths.manifests_dir()) {
         Ok(reg) => {
             check(

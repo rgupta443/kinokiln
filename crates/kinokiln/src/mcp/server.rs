@@ -21,7 +21,9 @@ const INSTRUCTIONS: &str = "\
 Kinokiln is a local generative media studio running on this Mac's GPU (Apple Silicon, MLX): \
 images, consistent characters, video clips (including talking clips: a portrait plus a voice \
 line as `soundtrack`, lips in sync), lip-syncing existing video to new audio \
-(video_lipsync), speech, music, transcription and assembling \
+(video_lipsync), speech, music, transcription, motion graphics rendered from an HTML \
+scene you write (video_motion: product demos, launch films, animated titles and UI, with \
+sharp text; load the kinokiln-motion skill first) and assembling \
 finished videos (video_assemble: clips, voice-over, music, captions, titles; pass `project` \
 to keep an edit as a draft and revise it later with `patch`, see projects_list). \
 Generation runs as queued jobs in a local daemon, one at a time. \
@@ -120,6 +122,43 @@ pub struct VideoAssembleArgs {
     /// titled "<title> v<n>").
     pub title: Option<String>,
     /// Seconds to wait for the render (default 60, max 600).
+    pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct VideoMotionArgs {
+    /// Absolute path of the scene: an HTML page that declares a film with
+    /// `K.film(duration_ms, setup)` and draws any moment of it from the time alone. Its
+    /// CSS, fonts, images and scripts are read from where the page points (keep them in
+    /// its folder).
+    pub scene: String,
+    /// Instead of rendering, return stills of the scene at these times (seconds, up to 9)
+    /// as one sheet, in about two seconds: the way to check layout, type and timing
+    /// while writing a scene. Nothing is added to the library.
+    pub stills_at: Option<Vec<f64>>,
+    /// Render only from here, in seconds (default 0): to watch one part in motion.
+    pub from_s: Option<f64>,
+    /// Render only up to here, in seconds (default the film's end).
+    pub to_s: Option<f64>,
+    /// A quick look at the motion: half size, no motion blur, about six times faster. The
+    /// final render leaves it off.
+    pub draft: Option<bool>,
+    /// The page's width in CSS pixels, which the scene is laid out for (default 1920).
+    pub width: Option<u32>,
+    /// The page's height in CSS pixels (default 1080; 1080 x 1920 for a vertical film).
+    pub height: Option<u32>,
+    /// Output pixels per CSS pixel (default 1): 2 renders a 1920 x 1080 scene in 4K.
+    pub scale: Option<f64>,
+    /// Frames per second (default 30).
+    pub fps: Option<f64>,
+    /// How much of each frame's time the shutter is open, 0-1 (default 0.6): moving
+    /// things smear along their path as they do on film. 0 turns it off and renders four
+    /// to five times faster.
+    pub motion_blur: Option<f64>,
+    /// A title for the video in the library.
+    pub title: Option<String>,
+    /// Seconds to wait for the render (default 60, max 600). A minute of film takes a
+    /// few minutes: expect a job id back and follow with jobs_wait.
     pub wait_s: Option<u64>,
 }
 
@@ -481,7 +520,9 @@ impl KinokilnMcp {
         }
     }
 
-    /// One daemon call, reconnecting once if the daemon went away (it may have restarted).
+    /// One daemon call, reconnecting once if the daemon went away or no longer accepts our
+    /// token: either way it may have restarted, and a new daemon has a new token (and
+    /// often the same port, so it still answers).
     async fn call(
         &self,
         method: &str,
@@ -498,7 +539,9 @@ impl KinokilnMcp {
             };
             match res {
                 Ok(v) => return Ok(v),
-                Err(ClientError::Unreachable(_)) if attempt == 0 => {
+                Err(ClientError::Unreachable(_) | ClientError::Api { status: 401, .. })
+                    if attempt == 0 =>
+                {
                     *self.client.lock().await = None;
                 }
                 Err(e) => return Err(render::error(e.to_string())),
@@ -917,6 +960,63 @@ impl KinokilnMcp {
         put(&mut params, "title", a.title);
         let job = NewJob {
             kind: "video.assemble".into(),
+            params,
+            ..Default::default()
+        };
+        let id = try_tool!(self.submit(&job).await);
+        self.wait_jobs(&[id], wait_of(a.wait_s), &meta, &peer, true)
+            .await
+    }
+
+    #[tool(
+        description = "Render motion graphics from a scene you write as an HTML page: a \
+        product demo, launch film, explainer, animated titles, charts or UI, with exact text, \
+        the product's own fonts and colours, smooth eased motion and motion blur (what video \
+        models cannot do). The page draws any moment of the film from the time alone; \
+        headless Chrome on this Mac captures every frame. Returns a silent MP4 with a contact \
+        sheet; add music, voice-over and captions with video_assemble. Pass `stills_at` to \
+        get stills of chosen moments in seconds instead of a render. Load the kinokiln-motion \
+        skill before writing a scene."
+    )]
+    async fn video_motion(
+        &self,
+        Parameters(a): Parameters<VideoMotionArgs>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> ToolResult {
+        let mut params = Map::new();
+        params.insert("scene".into(), json!(a.scene));
+        put(&mut params, "from_s", a.from_s);
+        put(&mut params, "to_s", a.to_s);
+        put(&mut params, "draft", a.draft);
+        put(&mut params, "width", a.width);
+        put(&mut params, "height", a.height);
+        put(&mut params, "scale", a.scale);
+        put(&mut params, "fps", a.fps);
+        put(&mut params, "motion_blur", a.motion_blur);
+        if let Some(times) = a.stills_at {
+            params.insert("times_s".into(), json!(times));
+            let mut v = try_tool!(
+                self.call("POST", "/api/motion/stills", Some(&Value::Object(params)))
+                    .await
+            );
+            let jpeg = v
+                .as_object_mut()
+                .and_then(|o| o.remove("jpeg_base64"))
+                .and_then(|j| j.as_str().map(str::to_string));
+            v["stills"] = json!(
+                "the image shows the scene at times_s, left to right then top to bottom, \
+                 without motion blur"
+            );
+            let mut content = vec![rmcp::model::ContentBlock::text(render::pretty(&v))];
+            if let Some(jpeg) = jpeg {
+                content.push(rmcp::model::ContentBlock::image(jpeg, "image/jpeg"));
+            }
+            return Ok(CallToolResult::success(content));
+        }
+        put(&mut params, "title", a.title);
+        let job = NewJob {
+            kind: "video.motion".into(),
             params,
             ..Default::default()
         };

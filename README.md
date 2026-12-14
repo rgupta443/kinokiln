@@ -59,6 +59,20 @@ word timings, the spoken word highlighted) and titles. It renders in the daemon 
 and VideoToolbox: a 14 s 1080x1920 video with five clips, voice, music, captions and titles
 takes about 4 s. Text is drawn in Rust with the macOS fonts, so any ffmpeg build works.
 
+**Motion graphics.** `video_motion(scene)` renders a film written as an HTML page: a
+product demo, a launch video, animated titles, charts or interface, with exact text and the
+product's own fonts and colours, which video models cannot do. The page draws any moment
+from the time alone (a small kit, `K`, supplies easing, springs, word reveals, pointer
+paths, camera moves and scenes), and headless Chrome captures every frame on four pages at
+once; six captures across each frame's shutter are averaged into motion blur, and frames
+where nothing moves are captured twice instead. A 42 s film at 1080p takes about 2.5
+minutes. `stills_at` returns chosen moments as one sheet in two or three seconds, which
+is how a scene is checked while it is written, and a `<video>` in the page is stepped
+frame by frame, so a screen recording can sit inside a designed scene. It needs Chrome,
+Chromium, Edge or Brave; the browser runs on a throwaway profile and talks to the daemon
+over a pipe, not a port. The `kinokiln-motion` skill carries the method, from reading a
+product's brand to a finished film with music.
+
 **Drafts.** Pass `project` to `video_assemble` and the edit is saved as a draft. Later
 changes are sent as JSON Patch operations on the saved timeline ("swap clip 3", "new
 closing line") instead of the whole timeline, every render is kept as a numbered version,

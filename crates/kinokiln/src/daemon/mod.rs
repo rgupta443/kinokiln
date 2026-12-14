@@ -4,6 +4,7 @@ mod api;
 mod assemble;
 pub mod characters;
 pub mod memory;
+mod motion;
 pub mod projects;
 pub mod protocol;
 mod runner;

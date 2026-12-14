@@ -38,6 +38,10 @@ pub struct Config {
     /// Default: Avenir Next from macOS.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
+    /// The browser that renders motion graphics (`video_motion`): the executable of
+    /// Chrome, Chromium, Edge or Brave. Default: the first one found in /Applications.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chrome: Option<String>,
 }
 
 impl Default for Config {
@@ -53,6 +57,7 @@ impl Default for Config {
             cancel_grace_s: 3,
             uv: "uv".into(),
             font: None,
+            chrome: None,
         }
     }
 }

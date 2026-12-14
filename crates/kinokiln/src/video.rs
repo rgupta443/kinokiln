@@ -127,6 +127,16 @@ pub fn sample_times(duration_s: f64, n: usize) -> Vec<f64> {
         .collect()
 }
 
+/// The latest time a frame can be grabbed at: a time inside the last frame has nothing
+/// after it to decode, which matters in clips a few frames long.
+fn last_frame_start(info: &VideoInfo) -> f64 {
+    if info.fps <= 0.0 {
+        return info.duration_s;
+    }
+    let t = (info.duration_s - 1.0 / info.fps).max(0.0);
+    (t * 1000.0).floor() / 1000.0
+}
+
 /// Tile frames into a grid (row-major), each scaled to `cell_w` wide, with a thin gutter.
 pub fn contact_sheet(frames: &[DynamicImage], cols: u32, cell_w: u32) -> anyhow::Result<RgbImage> {
     if frames.is_empty() {
@@ -176,7 +186,11 @@ pub fn poster_and_sheet(
     info: &VideoInfo,
 ) -> anyhow::Result<(DynamicImage, RgbImage, Vec<f64>)> {
     let (n, cols) = sheet_layout(info);
-    let times = sample_times(info.duration_s, n);
+    let last = last_frame_start(info);
+    let times: Vec<f64> = sample_times(info.duration_s, n)
+        .into_iter()
+        .map(|t| t.min(last))
+        .collect();
     let frames = times
         .iter()
         .map(|t| frame_at(path, *t))
@@ -250,6 +264,24 @@ mod tests {
     #[test]
     fn sample_times_spread_across_the_clip() {
         assert_eq!(sample_times(4.0, 4), vec![0.5, 1.5, 2.5, 3.5]);
+    }
+
+    #[test]
+    fn frames_are_never_asked_for_past_the_last_one() {
+        let clip = |duration_s, fps| VideoInfo {
+            width: 640,
+            height: 360,
+            duration_s,
+            fps,
+            frames: None,
+            codec: "h264".into(),
+            has_audio: false,
+        };
+        // Six frames at 30 fps: the last one starts at 0.1667 s.
+        assert_eq!(last_frame_start(&clip(0.2, 30.0)), 0.166);
+        assert_eq!(last_frame_start(&clip(42.0, 30.0)), 41.966);
+        assert_eq!(last_frame_start(&clip(0.02, 30.0)), 0.0);
+        assert_eq!(last_frame_start(&clip(5.0, 0.0)), 5.0);
     }
 
     #[test]

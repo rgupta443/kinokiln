@@ -38,6 +38,8 @@ enum Plan {
     Pull,
     /// Rendered by the daemon itself (ffmpeg), queued like any job.
     Assemble,
+    /// A scene page rendered by the daemon with headless Chrome, queued like any job.
+    Motion,
 }
 
 pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
@@ -78,6 +80,7 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
         },
         "engine.pull" => Plan::Pull,
         "video.assemble" => Plan::Assemble,
+        "video.motion" => Plan::Motion,
         other => return Err(ApiError::bad(format!("unknown job kind {other:?}"))),
     };
     if !req.characters.is_empty() && !matches!(plan, Plan::Engine { .. }) {
@@ -88,6 +91,11 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
     if matches!(plan, Plan::Assemble) && !req.inputs.is_empty() {
         return Err(ApiError::bad(
             "video.assemble takes its assets in params.timeline, not inputs",
+        ));
+    }
+    if matches!(plan, Plan::Motion) && !req.inputs.is_empty() {
+        return Err(ApiError::bad(
+            "video.motion takes a scene file in params.scene, not inputs",
         ));
     }
 
@@ -253,6 +261,12 @@ pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
         }
         Plan::Assemble => {
             super::assemble::prepare(shared, &req, &mut job)?;
+            shared.store.insert_job(&job)?;
+            shared.wake();
+            shared.emit_job(&job.id);
+        }
+        Plan::Motion => {
+            super::motion::prepare(shared, &req, &mut job)?;
             shared.store.insert_job(&job)?;
             shared.wake();
             shared.emit_job(&job.id);

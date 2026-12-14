@@ -18,6 +18,7 @@ pub mod library;
 pub mod mcp;
 pub mod media;
 pub mod models;
+pub mod motion;
 pub mod paths;
 pub mod presets;
 pub mod store;

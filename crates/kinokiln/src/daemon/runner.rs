@@ -250,10 +250,16 @@ impl Runner {
             }
         }
         self.shared.emit_job(&job.id);
-        if job.kind == "video.assemble" {
+        // Rendered here, with ffmpeg or a browser: no model worker.
+        if matches!(job.kind.as_str(), "video.assemble" | "video.motion") {
             self.publish(Some(&job.id));
             let shared = self.shared.clone();
-            match super::assemble::run(&shared, job, &mut self.ctl).await {
+            let outcome = if job.kind == "video.motion" {
+                super::motion::run(&shared, job, &mut self.ctl).await
+            } else {
+                super::assemble::run(&shared, job, &mut self.ctl).await
+            };
+            match outcome {
                 super::assemble::Outcome::Done => {}
                 super::assemble::Outcome::Failed(msg) => self.fail(&job.id, &msg),
                 super::assemble::Outcome::Stopped(super::assemble::Stop::Cancelled) => {

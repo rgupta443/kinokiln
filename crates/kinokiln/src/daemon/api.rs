@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_stream::wrappers::BroadcastStream;
 
-use super::{ApiError, Shared, characters, projects, submit, trash};
+use super::{ApiError, Shared, characters, motion, projects, submit, trash};
 use crate::models::{AssetDetail, CharacterSave, JobStatus, NewJob, Status};
 use crate::presets::Preset;
 use crate::store::{AssetQuery, AssetSort, AssetUpdate};
@@ -46,6 +46,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/assets/import", post(import_asset))
         .route("/api/assets/{id}", get(get_asset).patch(update_asset))
         .route("/api/trash/purge", post(purge_trash))
+        .route("/api/motion/stills", post(motion_stills))
         .route("/api/presets", get(list_presets))
         .route("/api/characters", get(list_characters).post(save_character))
         .route("/api/characters/{id}", get(get_character))
@@ -395,6 +396,14 @@ struct ImportBody {
     title: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
+}
+
+/// Stills of a motion scene, taken at once (no job): a sheet to check it by.
+async fn motion_stills(
+    State(s): State<AppState>,
+    Json(b): Json<serde_json::Map<String, Value>>,
+) -> ApiResult<Value> {
+    Ok(Json(motion::stills(&s, &b).await?))
 }
 
 async fn import_asset(State(s): State<AppState>, Json(b): Json<ImportBody>) -> ApiResult<Value> {

@@ -48,6 +48,7 @@ pub fn asset_summary(a: &Asset, base: &str) -> Value {
             "captions",
             "warnings",
             "timeline",
+            "motion",
         ] {
             if let Some(v) = a.meta.get(k).filter(|v| !v.is_null()) {
                 o.insert(k.into(), v.clone());
