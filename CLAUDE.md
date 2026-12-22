@@ -44,6 +44,7 @@ interface through the `kinokiln` MCP server.
 - `crates/kinokiln/` - the Rust binary: daemon (`serve`), MCP server (`mcp`), CLI.
   - `daemon/runner.rs` - queue, worker supervision, cancel; makes room before each job
     and gives idle models back under memory pressure.
+  - `daemon/awake.rs` - keeps the Mac from idling to sleep while there are jobs.
   - `daemon/memory.rs` - the memory policy (budget from what macOS has available, which
     workers to unload, idle TTL under pressure). Pure functions, unit tested.
   - `sysmem.rs` - readings from macOS: available memory, pressure level, a process's

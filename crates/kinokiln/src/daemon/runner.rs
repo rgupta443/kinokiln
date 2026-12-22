@@ -7,6 +7,7 @@
 //!   the reserve, and under memory pressure it gives idle models back early.
 //! - Cancel is cooperative first (the worker checks between steps), then the worker's
 //!   whole process group is killed after a grace period.
+//! - The Mac is kept from idling to sleep from the first job until the queue is empty.
 //! - A worker that dies mid-job fails only that job; the next job gets a fresh worker.
 
 use std::collections::{HashMap, VecDeque};
@@ -20,6 +21,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::mpsc;
 
+use super::awake::Awake;
 use super::protocol::{FromWorker, ToWorker, WorkerInput};
 use super::{Shared, memory};
 use crate::engines::EngineSpec;
@@ -110,6 +112,9 @@ pub struct Runner {
     ctl: mpsc::UnboundedReceiver<Control>,
     workers: HashMap<String, Worker>,
     shutting_down: bool,
+    /// Held from the first job until the queue is empty, so the Mac does not fall asleep
+    /// between two jobs either.
+    awake: Option<Awake>,
 }
 
 impl Runner {
@@ -119,6 +124,7 @@ impl Runner {
             ctl,
             workers: HashMap::new(),
             shutting_down: false,
+            awake: None,
         }
     }
 
@@ -131,6 +137,11 @@ impl Runner {
                 Ok(Some(job)) => job.engine.clone(),
                 _ => None,
             };
+            match &next {
+                Ok(Some(_)) if self.awake.is_none() => self.awake = Awake::hold(),
+                Ok(None) => self.awake = None,
+                _ => {}
+            }
             self.reap_idle(wanted.as_deref()).await;
             self.publish(None);
             if self.shutting_down {
@@ -163,6 +174,7 @@ impl Runner {
     fn publish(&self, running: Option<&str>) {
         let mut rt = self.shared.runtime.write().unwrap();
         rt.running = running.map(str::to_string);
+        rt.awake = self.awake.is_some();
         rt.loaded = self
             .workers
             .values()

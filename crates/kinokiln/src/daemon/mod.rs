@@ -2,6 +2,7 @@
 
 mod api;
 mod assemble;
+mod awake;
 pub mod characters;
 pub mod memory;
 mod motion;
@@ -37,6 +38,8 @@ pub struct Runtime {
     pub running: Option<String>,
     pub running_engine: Option<String>,
     pub loaded: Vec<LoadedEngine>,
+    /// The Mac is being kept from idling to sleep.
+    pub awake: bool,
 }
 
 /// State shared by the HTTP handlers and the runner.

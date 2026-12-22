@@ -49,7 +49,8 @@ the still stays in the clip. A still costs about 15 s, a clip about 110 s.
 ## 3. Clips
 
 Before queuing, check that the Mac is on its charger (`pmset -g batt`): 15 clips used about
-half a battery. Keep it awake while they run (`caffeinate -i`).
+half a battery. Kinokiln keeps it from idling to sleep while there are jobs; the lid must stay
+open.
 
 Queue all together, so the video model loads once and the prompts are encoded in one pass:
 `video_generate(image=<still>, width=704, height=384, duration_s=4, audio=false,

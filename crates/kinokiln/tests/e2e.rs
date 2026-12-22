@@ -33,6 +33,36 @@ async fn env() -> Env {
     env_with(cfg, Arc::new(sysmem::Os)).await
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mac_is_kept_awake_until_the_queue_is_empty() {
+    let e = env().await;
+    let awake = async || e.client.get_value("/api/status").await.unwrap()["keeping_awake"] == true;
+    assert!(!awake().await, "nothing to do");
+
+    let slow = json!({ "steps": 400, "step_delay": 0.02 });
+    let a = submit(&e.client, fake("a", slow.clone())).await;
+    let b = submit(&e.client, fake("b", slow)).await;
+    let soon = Duration::from_secs(60);
+    wait_status(&e.client, &a, &["running"], soon).await;
+    assert!(awake().await);
+    // Not let go between two jobs, nor by a cancelled one.
+    for (id, next) in [(&a, Some(&b)), (&b, None)] {
+        let url = format!("/api/jobs/{id}/cancel");
+        e.client.post_value(&url, &json!({})).await.unwrap();
+        wait_status(&e.client, id, &["cancelled"], soon).await;
+        if let Some(next) = next {
+            wait_status(&e.client, next, &["running"], soon).await;
+            assert!(awake().await);
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while awake().await {
+        assert!(Instant::now() < deadline, "still kept awake with no jobs");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    e.daemon.stop().await.unwrap();
+}
+
 /// A daemon with its own config and source of memory readings.
 async fn env_with(cfg: Config, mem: Arc<dyn sysmem::Probe>) -> Env {
     let home = tempfile::tempdir().unwrap();

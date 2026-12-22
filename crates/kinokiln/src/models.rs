@@ -209,6 +209,9 @@ pub struct Status {
     pub uptime_s: f64,
     pub queued: usize,
     pub running: Option<String>,
+    /// The Mac is being kept from idling to sleep, because there are jobs.
+    #[serde(default)]
+    pub keeping_awake: bool,
     pub loaded: Vec<LoadedEngine>,
     /// What the loaded workers hold together.
     pub memory_used_gb: f64,

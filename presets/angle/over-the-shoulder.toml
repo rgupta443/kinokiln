@@ -1,5 +1,5 @@
 id = "over-the-shoulder"
 name = "Over the shoulder"
-description = "Past one shoulder at what the subject sees."
+description = "Past one shoulder at what the subject sees. For one person looking at something, not two people talking."
 prompt_suffix = "over-the-shoulder view from directly behind, a single figure seen only from the back with the face turned away and not visible, the back of the head and one shoulder large and soft in the near foreground, the thing they look at sharp in the distance, nobody else in the frame"
 applies_to = ["t2i"]

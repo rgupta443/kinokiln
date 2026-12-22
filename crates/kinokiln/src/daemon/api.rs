@@ -160,6 +160,7 @@ async fn status(State(s): State<AppState>) -> ApiResult<Status> {
         uptime_s: s.started.elapsed().as_secs_f64(),
         queued: s.store.count_queued()?,
         running: rt.running.clone(),
+        keeping_awake: rt.awake,
         memory_used_gb: round(held),
         loaded: rt.loaded.clone(),
         memory_budget_gb: round(super::memory::budget_gb(&s.cfg, system.as_ref(), held)),

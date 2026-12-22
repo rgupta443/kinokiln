@@ -159,6 +159,12 @@ A model that does not fit even alone still runs, with macOS compressing or swapp
 other apps to speed it up. `status` (and `kinokiln doctor`) show the Mac's available memory,
 its pressure level and the budget in force.
 
+## Unattended renders
+
+While there are jobs, Kinokiln keeps the Mac from idling to sleep, on battery too, and lets go
+when the queue is empty (`keeping_awake` in `status`). The display may still turn off.
+Closing the lid still puts the Mac to sleep; the job continues when it wakes.
+
 ## Setup
 
 Requires Rust, [uv](https://docs.astral.sh/uv/) and ffmpeg.
