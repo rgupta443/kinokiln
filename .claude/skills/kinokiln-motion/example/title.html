@@ -1,0 +1,42 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Title with depth: 5 s at 120 bpm (K.cam3, K.depth, K.wipe, K.shake)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #050a12; color: #f6efe2; }
+  .scene, .world, .layer { position: absolute; inset: 0; }
+  .scene { overflow: hidden; background: linear-gradient(#0a1526, #1d4460 70%, #2b5468); }
+  /* Layers reach past the frame, so a camera move never shows their edges. */
+  .layer.wide { inset: -20% -25%; }
+  .layer svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #sun { position: absolute; left: 1180px; top: 210px; width: 300px; height: 300px; border-radius: 50%; background: #f3b45a; box-shadow: 0 0 200px 60px rgba(243, 180, 90, 0.4); }
+  #name { position: absolute; left: 160px; top: 380px; width: 1300px; font: 400 168px/0.98 ui-serif, "New York", Georgia, serif; letter-spacing: -0.03em; }
+  #sub { position: absolute; left: 170px; top: 742px; font: 500 30px ui-sans-serif, system-ui; color: #d6d3c8; }
+</style>
+</head>
+<body>
+<div class="scene" id="title"><div class="world" id="world">
+  <div class="layer" id="far"><div id="sun"></div></div>
+  <div class="layer wide" id="hills"><svg viewBox="0 0 1000 600" preserveAspectRatio="none"><path d="M0 420 L140 330 L260 400 L420 290 L560 395 L720 310 L860 400 L1000 340 V600 H0 Z" fill="#14304a"/></svg></div>
+  <div class="layer" id="text"><div id="name">A title<br>with depth</div><div id="sub">Replace the shapes with your own cut-out layers</div></div>
+  <div class="layer wide" id="front"><svg viewBox="0 0 1000 600" preserveAspectRatio="none"><path d="M0 500 L120 462 L300 505 L520 470 L700 508 L880 458 L1000 490 V600 H0 Z" fill="#050a12"/></svg></div>
+</div></div>
+<script>
+const { lerp, tw, ease, split, rise, show, cam3, depth, wipe, shake, scene, beats } = K;
+const beat = beats(120);
+K.film(beat(10), () => {
+  const words = split("#name");
+  depth("#far", -900); depth("#hills", -450); depth("#text", 0); depth("#front", 260);
+  scene("#title", 0, beat(10), (u) => {
+    wipe("#title", tw(u, 0, 900, ease.inOut), "iris", [69, 33]);           // opens on the sun
+    const k = tw(u, 0, beat(10), ease.io3), drift = shake(u, 5, { hz: 0.25 });
+    cam3("#title", "#world", { x: lerp(-190, -50, k) + drift.x, y: lerp(-40, 10, k) + drift.y, z: lerp(0, 80, k), ry: lerp(-5, 2, k) });
+    rise(words, u, 700, { stagger: 130, dur: 800, dy: 60 });
+    show("#sub", u, { at: 1500 });
+  });
+});
+</script>
+</body>
+</html>

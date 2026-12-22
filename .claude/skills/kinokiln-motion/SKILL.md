@@ -52,7 +52,13 @@ interface in it (people, places, atmosphere), and cut that in with `video_assemb
 
 One HTML page, with its CSS, script, fonts and images beside it. The kit is already
 there as `K`: no script tag is needed. `example/scene.html` in this skill's folder is a
-working 12 s film to start from (render it once to see the pieces move).
+working 12 s film to start from (render it once to see the pieces move). `example/title.html`
+is a title with a 3D camera and parallax; `example/cards.html` is a data card and a chapter
+card with a wipe between them.
+
+For depth, stack `.layer` elements inside one `world` element, give each a `K.depth`, and
+move the camera with `K.cam3`. Backgrounds need to reach past the frame (`inset: -15%` or
+more) or a move shows their edges. Generated stills make good far layers.
 
 ```html
 <body>
@@ -110,6 +116,10 @@ Rules that make a scene render correctly:
 | `K.track([{x, y}, {at, d, x, y}])` | a pointer path arriving at each point at `at` after `d` ms, on a slight arc |
 | `K.clicks(cursor, times, {color})` | click rings and the pointer's press; returns `(t) => ...` |
 | `K.cam(el, {x, y, s}, w, h)` | zoom a `w` x `h` element on a point, never past its edges (`transform-origin: 0 0`) |
+| `K.cam3(stage, world, {x, y, z, rx, ry, rz})` | a 3D camera on a stack of layers: move, push in, tilt and orbit with real parallax |
+| `K.depth(layer, z)` | place a layer nearer (+) or further (-); it keeps its apparent size at rest |
+| `K.wipe(el, k, from, at)` | uncover an element: `left`, `right`, `top`, `bottom`, `diagonal` or an `iris` at `[x%, y%]` |
+| `K.shake(t, amp, {hz, seed})` | a smooth repeatable wobble `{x, y, r}`: handheld drift, floating particles, impacts |
 | `K.stroke(path, k)` | draw an SVG stroke on |
 | `K.type(el, text, k)`, `K.count(el, a, b, k, fmt)` | typed text, counting numbers |
 | `K.video(el, seconds)` | show that frame of a `<video>` (a screen recording inside the scene) |

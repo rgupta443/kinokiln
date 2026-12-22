@@ -1,0 +1,5 @@
+id = "pov"
+name = "Point of view"
+description = "Through the subject's own eyes."
+prompt_suffix = "first-person point-of-view shot, seen through the subject's own eyes, their hands entering the lower frame"
+applies_to = ["t2i"]

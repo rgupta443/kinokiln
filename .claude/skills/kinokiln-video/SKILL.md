@@ -114,7 +114,13 @@ captions when assembling instead. Use plain, physical description rather than ad
 ## Camera presets
 
 `presets_list(kind="camera")`: `static`, `dolly-in`, `dolly-out`, `pan-left`, `pan-right`,
-`tilt-up`, `orbit-left`, `orbit-right`, `crane-up`, `tracking`, `handheld`, `fpv-drone`.
+`push-in-close` (medium shot to a close-up), `tilt-up`, `orbit-left`, `orbit-right`,
+`crane-up`, `crane-down` (start from an `overhead` or `high-angle` still; can lose the subject), `whip-pan` (ends
+in blur: cut there), `tracking`, `handheld`, `fpv-drone`.
+LTX does not follow prompts for a tilt down, a sideways slide, a rack focus, a reveal from
+behind an object, or walking behind someone (tested 2026-12): make those as a move on a
+still (`motion` in `video_assemble`, `K.cam3` in a scene). Fast action such as running at
+the camera breaks faces; use a moving still for it.
 Pass one as `camera`. It appends a precise camera sentence to the prompt. Use one move
 per clip.
 
@@ -129,6 +135,8 @@ per clip.
 - Measured on this Mac for 5 s clips with sound: about 2.3 min at 768x448 (16:9) and
   about 3.4 min at 640x768 (4:5). Time grows with pixels x seconds. Other models are
   unloaded while a clip renders (it uses about 17-19 GB).
+- Queue the clips of one film together: the prompts of clips already waiting are encoded
+  in one pass, which saves several seconds on each clip after the first.
 - Camera moves can overshoot: a `dolly-in` may end tighter than you want. Say where the
   move should end ("ending on a medium close-up of her face").
 

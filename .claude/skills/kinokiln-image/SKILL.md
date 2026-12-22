@@ -37,6 +37,12 @@ With several images, refer to them by order: the first image is the one being ed
 later ones are references ("put the sneakers from the second image on the person").
 4 steps is the distilled default; do not raise it much.
 
+**Shot sizes and camera angles**: pass `angle` (`presets_list(kind="angle")`):
+`extreme-wide`, `wide`, `medium`, `close-up`, `extreme-close-up`, `low-angle`,
+`high-angle`, `overhead`, `over-the-shoulder`, `profile`, `dutch`, `pov`. Do not describe
+a different framing in the prompt as well. When the image will become a clip, set the
+angle here and only the movement in `video_generate`.
+
 **Styles**: `presets_list` shows style presets (`cinematic`, `product-studio`,
 `editorial-portrait`, `ugc-phone`, `analog-film`, `anime`). Pass one as `style` instead
 of writing the same look into every prompt.

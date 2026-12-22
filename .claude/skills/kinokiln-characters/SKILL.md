@@ -52,6 +52,9 @@ it is the user or someone who has agreed; do not build characters of public figu
 
 - Each reference adds time. With FLUX.2 klein at ~1 MP: no references ~45 s, one ~60 s,
   two ~65 s, three (two characters) ~100 s.
+- `params: {"reference_side": 560}` shrinks the references first and about halves the time
+  (24.5 s to 12.8 s at 1024x576, the same face in a side-by-side check). Use it for
+  storyboards and stills that become clips; leave it off for a final portrait.
 - Look at every result. If the face has drifted, regenerate with a different `seed`, or
   use the best result as an extra reference (`add_refs`) only once the user confirms it
   looks right. Never add a reference that drifted.

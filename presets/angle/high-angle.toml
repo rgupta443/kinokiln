@@ -1,0 +1,5 @@
+id = "high-angle"
+name = "High angle"
+description = "Looking down at the subject; small, vulnerable."
+prompt_suffix = "high-angle shot, the camera well above the subject looking down, the ground filling the background, 35mm lens"
+applies_to = ["t2i"]

@@ -206,3 +206,18 @@ def test_low_memory_is_off_unless_the_manifest_asks(rig):
 def test_shipped_manifests(name, expected):
     manifest = tomllib.loads((MANIFESTS / f"{name}.toml").read_text())
     assert bool(manifest["mflux"].get("low_memory", False)) is expected
+
+
+def test_reference_side_shrinks_only_larger_references(tmp_path):
+    from PIL import Image
+
+    from kinokiln_worker.engines.mflux_image import _shrink
+
+    big, small = tmp_path / "big.png", tmp_path / "small.png"
+    Image.new("RGB", (896, 1120)).save(big)
+    Image.new("RGB", (300, 200)).save(small)
+    out = tmp_path / "out"
+    out.mkdir()
+    with Image.open(_shrink(str(big), 560, out)) as im:
+        assert im.size == (448, 560)
+    assert _shrink(str(small), 560, out) == str(small)

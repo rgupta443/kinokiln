@@ -1,0 +1,5 @@
+id = "close-up"
+name = "Close-up"
+description = "The face fills the frame; emotion."
+prompt_suffix = "tight close-up portrait framing, only the head and shoulders in frame, the face filling most of the picture, eye level, 85mm lens, shallow depth of field"
+applies_to = ["t2i"]

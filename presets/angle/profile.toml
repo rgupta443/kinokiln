@@ -1,0 +1,5 @@
+id = "profile"
+name = "Profile"
+description = "Straight from the side."
+prompt_suffix = "profile shot, the camera exactly side-on to the subject, 85mm lens, clean negative space in front of the face"
+applies_to = ["t2i"]

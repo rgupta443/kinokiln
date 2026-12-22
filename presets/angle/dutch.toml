@@ -1,0 +1,5 @@
+id = "dutch"
+name = "Dutch angle"
+description = "Tilted horizon; tension, unease."
+prompt_suffix = "dutch angle, the camera rolled so the horizon is clearly tilted, dynamic diagonal composition, 28mm lens"
+applies_to = ["t2i"]

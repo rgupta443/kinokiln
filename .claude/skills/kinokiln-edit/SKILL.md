@@ -47,7 +47,9 @@ times.
 
 - **Clips** play one after another. A video plays whole unless `in_s`/`out_s` trim it.
   Images and colour cards last `duration_s` (default 3 s). Images get a slow `zoom_in`
-  unless you set `motion` (zoom_out, pan_left, pan_right, pan_up, pan_down or none).
+  unless you set `motion` (zoom_out, pan_left, pan_right, pan_up, pan_down, none, or
+  push_in / pull_out: about three times stronger, for a beat that matters). Moves ease
+  in and out.
   `speed` 0.25-4 slows down or speeds up a video.
 - **Transitions** are set on the clip that arrives: `cut` (default), `dissolve`,
   `fade` (through black), `fade_white`, `wipe_*`, `slide_*` or `zoom`. Each

@@ -69,11 +69,49 @@ def _pipeline_class():
     from ltx_pipelines_mlx.a2vid_distilled import A2VidDistilledPipeline
 
     class Pipeline(A2VidDistilledPipeline):
+        # Prompts of the clips queued behind this one, encoded in the same pass: loading
+        # the text encoder takes seconds and it is freed before every denoise.
+        upcoming: tuple[str, ...] = ()
+
+        def _load_text_encoder(self):
+            """Encoding loads it when a prompt is not in the cache yet."""
+
+        def _encode_text(self, prompt):
+            return encode_cached(self.__dict__.setdefault("_encoded", {}), prompt, self.upcoming,
+                                 super()._encode_text)
+
         def generate_plain(self, prompt, output_path, height, width, num_frames, **kwargs):
             return DistilledPipeline.generate_and_save(self, prompt, output_path, height, width, num_frames,
                                                        **kwargs)
 
     return Pipeline
+
+
+#: Encoded prompts kept in a worker (tens of MB each at most).
+ENCODED_MAX = 24
+
+
+def encode_cached(cache: dict[str, Any], prompt: str, upcoming: tuple[str, ...], encode) -> Any:
+    """``encode(prompt)``, remembered in ``cache``. On a miss the ``upcoming`` prompts are
+    encoded too, while the text encoder is loaded. Oldest entries go first when full."""
+    if prompt not in cache:
+        wanted = dict.fromkeys([prompt, *upcoming][:ENCODED_MAX])
+        for text in wanted:
+            if text not in cache:
+                cache[text] = _computed(encode(text))
+        for old in [k for k in cache if k not in wanted][: max(0, len(cache) - ENCODED_MAX)]:
+            del cache[old]
+    return cache[prompt]
+
+
+def _computed(pair: Any) -> Any:
+    """Run the encoder now, one prompt at a time, instead of holding it in a lazy graph."""
+    import sys
+
+    mx = sys.modules.get("mlx.core")
+    if mx is not None:
+        mx.eval(pair)
+    return pair
 
 
 class LtxVideoEngine(Engine):
@@ -141,6 +179,7 @@ class LtxVideoEngine(Engine):
         audio = soundtrack is not None or bool(params.get("audio", True))
         pipe.generate_audio = audio
         pipe.stepwise = _Progress(ctx)
+        pipe.upcoming = tuple(params.get("_upcoming_prompts") or ())
         ctx.progress(0.01, 1.0, "encoding prompt")
 
         out = ctx.output_path(f"ltx-{task}-{seed}.mp4")

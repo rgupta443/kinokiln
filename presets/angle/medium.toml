@@ -1,0 +1,5 @@
+id = "medium"
+name = "Medium"
+description = "Waist up; the everyday storytelling shot."
+prompt_suffix = "medium shot from the waist up, eye level, 50mm lens, background gently out of focus"
+applies_to = ["t2i"]

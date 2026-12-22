@@ -1,0 +1,5 @@
+id = "extreme-close-up"
+name = "Extreme close-up"
+description = "One detail: eyes, hands, an object."
+prompt_suffix = "extreme close-up on a single detail filling the frame, macro lens, very shallow depth of field"
+applies_to = ["t2i"]

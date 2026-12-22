@@ -31,6 +31,8 @@ interface through the `kinokiln` MCP server.
   `video_motion`: a film written as an HTML scene and rendered by headless Chrome, silent;
   `stills_at` returns chosen moments at once for checking a scene. Music and voice-over
   are added with `video_assemble`. See the `kinokiln-motion` skill.
+- A finished film of about a minute (script, stills, 15 generated clips, titles, voice, music)
+  in 30-40 minutes of machine time: see the `kinokiln-minute` skill.
 - Generation is queued and runs one job at a time. Calls wait up to `wait_s` (default 60 s);
   if a job is still running, call `jobs_wait` with the returned ids instead of resubmitting.
 - Pass files as asset ids (`a_...`) or absolute paths; paths are imported automatically.
@@ -75,7 +77,8 @@ interface through the `kinokiln` MCP server.
   `src/kinokiln_worker/engines/*.py` implements it. Engines whose dependencies clash with
   the shared environment get their own uv project in `engines/envs/<name>` (manifest
   `env = "<name>"`; today only ACE-Step, which pins transformers 4.x).
-- `presets/<kind>/*.toml` - `style` presets (images) and `camera` moves (video).
+- `presets/<kind>/*.toml` - `style` presets and `angle` (shot size, camera angle) for
+  images, `camera` moves for video.
 - Runtime data lives in `~/Kinokiln` (`KINOKILN_HOME`), never in the repo.
 
 ## Adding an engine

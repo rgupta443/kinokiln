@@ -307,6 +307,25 @@ impl Store {
         Ok(Some(candidates.swap_remove(warm.unwrap_or(0))))
     }
 
+    /// Prompts of the jobs waiting for `engine`, in queue order, without repeats.
+    pub fn upcoming_prompts(&self, engine: &str, limit: usize) -> anyhow::Result<Vec<String>> {
+        let mut jobs = self.list_jobs(Some(JobStatus::Queued), None, 500)?;
+        jobs.retain(|j| j.engine.as_deref() == Some(engine));
+        jobs.sort_by(|a, b| {
+            (b.priority.cmp(&a.priority)).then(a.created_at.total_cmp(&b.created_at))
+        });
+        let mut prompts: Vec<String> = Vec::new();
+        for job in &jobs {
+            if let Some(p) = job.params.get("prompt").and_then(Value::as_str)
+                && !prompts.iter().any(|q| q == p)
+            {
+                prompts.push(p.to_string());
+            }
+        }
+        prompts.truncate(limit);
+        Ok(prompts)
+    }
+
     pub fn count_queued(&self) -> anyhow::Result<usize> {
         let conn = self.conn.lock().unwrap();
         let n: i64 = conn.query_row(
@@ -1093,6 +1112,27 @@ mod tests {
         finish("fake", "image.generate", JobStatus::Failed, Some(40.0));
         finish("other", "image.generate", JobStatus::Succeeded, Some(50.0));
         assert_eq!(s.recent_peak_gb("fake").unwrap(), Some(13.0));
+    }
+
+    #[test]
+    fn upcoming_prompts_are_this_engines_in_queue_order() {
+        let s = Store::open_in_memory().unwrap();
+        for (engine, priority, at, prompt) in [
+            ("ltx", 0, 2.0, "second"),
+            ("ltx", 0, 1.0, "first"),
+            ("ltx", 0, 3.0, "first"),
+            ("other", 0, 0.5, "not mine"),
+            ("ltx", 5, 4.0, "urgent"),
+        ] {
+            let mut j = job(engine, priority, at);
+            j.params = serde_json::json!({ "prompt": prompt });
+            s.insert_job(&j).unwrap();
+        }
+        assert_eq!(
+            s.upcoming_prompts("ltx", 16).unwrap(),
+            ["urgent", "first", "second"]
+        );
+        assert_eq!(s.upcoming_prompts("ltx", 1).unwrap(), ["urgent"]);
     }
 
     #[test]

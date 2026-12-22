@@ -349,7 +349,7 @@ fn pick_engine<'a>(
     Ok(spec)
 }
 
-/// Merge engine defaults < style and camera presets < request, then derive size, frames
+/// Merge engine defaults < style, angle and camera presets < request, then derive size, frames
 /// and seed. `init_dims` is the start/edited image's size, when there is one.
 fn resolve_params(
     shared: &Shared,
@@ -363,7 +363,7 @@ fn resolve_params(
 
     let presets = shared.presets.current();
     let mut suffixes: Vec<String> = Vec::new();
-    for kind in ["style", "camera"] {
+    for kind in ["style", "angle", "camera"] {
         let Some(id) = req.get(kind).and_then(Value::as_str) else {
             continue;
         };

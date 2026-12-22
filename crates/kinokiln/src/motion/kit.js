@@ -200,6 +200,49 @@ window.K = (() => {
     $(el).style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
   }
 
+  /** A 3D camera. `stage` (the frame) looks at `world` (its child, holding `K.depth`
+   *  layers): the camera sits at (x, y), `z` px closer, turned by `rx`, `ry`, `rz` degrees.
+   *  Layers further away move less, so any x/y/z move gives parallax. */
+  function cam3(stage, world, { x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0 } = {}, lens = 1600) {
+    stage = $(stage);
+    world = $(world);
+    stage.style.perspective = `${lens}px`;
+    stage.style.perspectiveOrigin = "50% 50%";
+    world.style.transformStyle = "preserve-3d";
+    world.style.transformOrigin = "50% 50%";
+    world.style.transform = `translateZ(${z}px) rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${rz}deg) translate3d(${-x}px, ${-y}px, 0)`;
+  }
+
+  /** Put a layer `z` px towards (+) or away from (-) the camera. With `fit` it is scaled so
+   *  that it looks its own size while the camera is at rest. */
+  function depth(el, z, { fit = true, lens = 1600, x = 0, y = 0, r = 0 } = {}) {
+    const s = fit ? (lens - z) / lens : 1;
+    $(el).style.transform = `translate3d(${x}px, ${y}px, ${z}px) rotate(${r}deg) scale(${s})`;
+  }
+
+  /** Uncover (`k` 0 to 1) an element with a moving edge: from "left", "right", "top" or
+   *  "bottom", as a "diagonal", or as an "iris" opening at `at` ([x%, y%]). */
+  function wipe(el, k, from = "left", at = [50, 50]) {
+    k = clamp(k);
+    const c = (1 - k) * 100, d = k * 140;
+    $(el).style.clipPath = k >= 1 ? "none" : {
+      left: `inset(0 ${c}% 0 0)`,
+      right: `inset(0 0 0 ${c}%)`,
+      top: `inset(0 0 ${c}% 0)`,
+      bottom: `inset(${c}% 0 0 0)`,
+      diagonal: `polygon(0 0, ${d}% 0, ${d - 40}% 100%, 0 100%)`,
+      iris: `circle(${k * 150}% at ${at[0]}% ${at[1]}%)`,
+    }[from];
+  }
+
+  /** Handheld drift or an impact: a smooth, repeatable wobble `{x, y, r}` of `amp` px. For
+   *  an impact, multiply `amp` by something that decays. */
+  function shake(t, amp = 6, { hz = 1.1, seed = 1 } = {}) {
+    const w = (t / 1000) * hz * Math.PI * 2, a = seed * 1.7;
+    const n = (k) => (Math.sin(w + a * k) + 0.6 * Math.sin(w * 1.73 + a * k * 2.3) + 0.35 * Math.sin(w * 2.91 + a * k * 3.1)) / 1.95;
+    return { x: amp * n(1), y: amp * n(2), r: amp * 0.04 * n(3) };
+  }
+
   /** A timecode for a time in ms: 00:00:07:15. */
   function tc(ms, fps = 30) {
     const s = Math.floor(ms / 1000), two = (n) => String(n).padStart(2, "0");
@@ -293,6 +336,6 @@ window.K = (() => {
 
   return {
     clamp, lerp, p, bez, ease, spring, tw, pop, bump, $, $$, set, split, rise, show, keys, track, clicks, stroke,
-    type, count, cam, tc, beats, rng, rel, video, scene, seek, film,
+    type, count, cam, cam3, depth, wipe, shake, tc, beats, rng, rel, video, scene, seek, film,
   };
 })();

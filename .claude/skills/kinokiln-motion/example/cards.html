@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Data card and chapter card: 8 s at 120 bpm (sample numbers)</title>
+<style>
+  :root { --ink: #10201c; --paper: #f2eee4; --accent: #e0552f; --dim: #6b776f; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--paper); color: var(--ink); font-family: ui-sans-serif, system-ui, sans-serif; }
+  .scene { position: absolute; inset: 0; overflow: hidden; }
+  #data { background: var(--paper); perspective: 1600px; }
+  #data h2 { position: absolute; left: 140px; top: 130px; width: 760px; font-size: 76px; line-height: 1.02; letter-spacing: -0.035em; }
+  #big { position: absolute; left: 130px; top: 470px; font-size: 300px; font-weight: 700; line-height: 1; letter-spacing: -0.06em; color: var(--accent); font-variant-numeric: tabular-nums; }
+  #note { position: absolute; left: 144px; top: 810px; font-size: 30px; color: var(--dim); }
+  #bars { position: absolute; left: 1010px; top: 190px; width: 770px; height: 700px; display: flex; align-items: flex-end; gap: 28px; border-bottom: 3px solid var(--ink); }
+  .bar { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; text-align: center; font-size: 28px; font-weight: 600; }
+  .bar i { display: block; margin-top: 12px; background: var(--ink); transform-origin: 50% 100%; }
+  .bar:last-child i { background: var(--accent); }
+  #chapter { background: var(--accent); color: var(--paper); }
+  #chapter b { position: absolute; left: 140px; top: 120px; font-size: 560px; line-height: 0.8; letter-spacing: -0.07em; }
+  #chapter h2 { position: absolute; left: 150px; bottom: 130px; width: 1500px; font-size: 130px; line-height: 1; letter-spacing: -0.04em; }
+</style>
+</head>
+<body>
+<div class="scene" id="data">
+  <h2>One number, said plainly</h2><div id="big">0%</div><div id="note">Sample data: put your real figure here</div>
+  <div id="bars"></div>
+</div>
+<div class="scene" id="chapter"><b>2</b><h2>The next chapter</h2></div>
+<script>
+const { $, $$, lerp, p, tw, pop, ease, split, rise, show, count, set, wipe, scene, beats } = K;
+const beat = beats(120), values = [22, 31, 38, 52, 68];   // sample data
+K.film(beat(16), () => {
+  $("#bars").innerHTML = values.map((v) => `<div class="bar"><span>${v}</span><i style="height:${v * 8.6}px"></i></div>`).join("");
+  const head = split("#data h2"), title = split("#chapter h2"), bars = $$(".bar i"), tags = $$(".bar span");
+  scene("#data", 0, beat(10), (u) => {
+    rise(head, u, 150, { stagger: 80 });
+    count($("#big"), 0, 68, tw(u, beat(1), beat(4)), (v) => `${Math.round(v)}%`);
+    show("#note", u, { at: beat(3) });
+    bars.forEach((b, i) => {
+      b.style.transform = `scaleY(${tw(u, beat(1) + i * 110, beat(3) + i * 110)})`;
+      tags[i].style.opacity = p(u, beat(3) + i * 110 - 250, beat(3) + i * 110);
+    });
+    $("#bars").style.transform = `rotateY(${lerp(-16, -5, tw(u, 0, beat(8), ease.io3))}deg)`;
+  });
+  scene("#chapter", beat(8), beat(16), (u) => {               // overlaps: wipes over the data
+    wipe("#chapter", tw(u, 0, 800, ease.inOut), "diagonal");
+    set($("#chapter b"), { s: lerp(0.8, 1, pop(u, 450)), o: p(u, 450, 600) });
+    rise(title, u, 700, { stagger: 100, dy: 60 });
+  });
+});
+</script>
+</body>
+</html>

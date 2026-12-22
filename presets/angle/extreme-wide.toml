@@ -1,0 +1,5 @@
+id = "extreme-wide"
+name = "Extreme wide"
+description = "Tiny subject in a vast place; opens a film or a chapter."
+prompt_suffix = "extreme wide establishing shot, the subject small in the frame and the location dominating, deep focus, 18mm lens"
+applies_to = ["t2i"]

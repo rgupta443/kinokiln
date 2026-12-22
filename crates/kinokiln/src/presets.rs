@@ -1,5 +1,6 @@
 //! Presets are data files: `presets/<kind>/<id>.toml` in the repo, overridable by the same
-//! path under `~/Kinokiln/presets`. Kinds: `style` (look), `camera` (video camera moves).
+//! path under `~/Kinokiln/presets`. Kinds: `style` (look), `angle` (shot size
+//! and camera angle of a still), `camera` (video camera moves).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -167,6 +168,10 @@ mod tests {
         .unwrap();
         let presets = Presets::load(&paths).unwrap();
         assert!(presets.list("style").len() >= 3);
+        assert!(
+            presets.get("angle", "low-angle").is_some(),
+            "shipped angles"
+        );
         let c = presets.get("style", "cinematic").unwrap();
         assert_eq!(c.name, "Mine");
         assert_eq!(c.source, "user");

@@ -273,6 +273,23 @@ class ZImageTurboEngine(MfluxEngine):
         return self._save(image, ctx, f"zimage-{seed}.png", meta)
 
 
+def _shrink(path: str, side: int, out_dir: Path) -> str:
+    """A copy of a reference image at most ``side`` px on its long side. Every denoising
+    step attends to the references at their own size (up to 1 MP), so a smaller one is
+    faster; an image that is already small enough is used as it is."""
+    from PIL import Image
+
+    side = max(side, 256)
+    with Image.open(path) as im:
+        if max(im.size) <= side:
+            return path
+        small = im.convert("RGB")
+        small.thumbnail((side, side), Image.LANCZOS)
+    out = Path(out_dir) / f"ref-{Path(path).stem}.png"
+    small.save(out)
+    return str(out)
+
+
 class Flux2KleinEngine(MfluxEngine):
     """FLUX.2 klein. With images it runs mflux's edit pipeline, which edits the first and
     uses the rest as references. That pipeline cannot run without an image (it joins the
@@ -306,6 +323,8 @@ class Flux2KleinEngine(MfluxEngine):
         steps = int(params.get("steps", 4))
         init = self.first_input(inputs, "init")
         refs = [str(i.path) for i in inputs if i.role == "reference"]
+        if params.get("reference_side"):
+            refs = [_shrink(r, int(params["reference_side"]), ctx.out_dir) for r in refs]
         if task == "edit":
             if init is None:
                 raise ValueError("edit needs an init image")

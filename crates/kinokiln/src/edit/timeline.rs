@@ -79,7 +79,8 @@ pub struct Clip {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<String>,
     /// Slow camera move over an image: zoom_in (default), zoom_out, pan_left, pan_right,
-    /// pan_up, pan_down or none.
+    /// pan_up, pan_down, push_in or pull_out (a stronger zoom, for a beat that matters) or
+    /// none. Moves ease in and out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion: Option<String>,
     /// How this clip arrives after the previous one: cut (default), dissolve (cross-fade),

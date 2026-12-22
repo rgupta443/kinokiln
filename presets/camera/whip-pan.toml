@@ -1,0 +1,5 @@
+id = "whip-pan"
+name = "Whip pan"
+description = "Fast pan away into blur; cut to the next shot on the blur."
+prompt_suffix = "the camera whips quickly to the side in a fast pan with strong horizontal motion blur"
+applies_to = ["t2v", "i2v"]

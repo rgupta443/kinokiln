@@ -1,0 +1,5 @@
+id = "low-angle"
+name = "Low angle"
+description = "Looking up at the subject; power, wonder."
+prompt_suffix = "low-angle shot, the camera near the ground looking up at the subject, sky or ceiling behind, 28mm lens"
+applies_to = ["t2i"]

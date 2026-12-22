@@ -47,6 +47,8 @@ pub enum Motion {
     PanRight,
     PanUp,
     PanDown,
+    PushIn,
+    PullOut,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -416,10 +418,12 @@ pub fn plan(t: &Timeline, sources: &HashMap<String, SourceInfo>) -> Result<Plan,
                 "pan_right" => Motion::PanRight,
                 "pan_up" => Motion::PanUp,
                 "pan_down" => Motion::PanDown,
+                "push_in" => Motion::PushIn,
+                "pull_out" => Motion::PullOut,
                 m => {
                     return Err(format!(
                         "clip {n}: motion {m:?} is not zoom_in, zoom_out, pan_left, pan_right, \
-                         pan_up, pan_down or none"
+                         pan_up, pan_down, push_in, pull_out or none"
                     ));
                 }
             },

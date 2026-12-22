@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from kinokiln_worker.base import Cancelled, Input, RunContext
-from kinokiln_worker.engines.ltx_video import LtxVideoEngine
+from kinokiln_worker.engines.ltx_video import ENCODED_MAX, LtxVideoEngine, encode_cached
 
 MANIFEST = {
     "id": "ltx-2-3",
@@ -126,3 +126,22 @@ def test_not_installed_is_a_clear_error(tmp_path, monkeypatch):
     ctx = RunContext("j1", tmp_path, StubChannel(), threading.Event())
     with pytest.raises(RuntimeError, match="not installed"):
         eng.run("t2v", PARAMS, [], ctx)
+
+
+def test_queued_prompts_are_encoded_in_one_pass(tmp_path):
+    cache, seen = {}, []
+
+    def encode(text):
+        seen.append(text)
+        return text.upper()
+
+    assert encode_cached(cache, "a", ("b", "a", "c"), encode) == "A"
+    assert seen == ["a", "b", "c"]
+    assert encode_cached(cache, "b", ("c",), encode) == "B" and len(seen) == 3, "already encoded"
+    for i in range(ENCODED_MAX + 5):
+        assert encode_cached(cache, f"p{i}", (), encode) == f"P{i}"
+    assert len(cache) == ENCODED_MAX and "a" not in cache, "oldest go first"
+
+    eng, ctx, _, _ = make(tmp_path)
+    eng.run("t2v", dict(PARAMS, _upcoming_prompts=["next"]), [], ctx)
+    assert eng.pipe.upcoming == ("next",)

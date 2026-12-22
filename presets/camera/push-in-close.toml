@@ -1,0 +1,5 @@
+id = "push-in-close"
+name = "Close-up push"
+description = "Push from a medium shot to the face, ending close."
+prompt_suffix = "the camera moves slowly and steadily toward the subject and comes to rest on a close-up, the whole face still in frame"
+applies_to = ["t2v", "i2v"]

@@ -1,0 +1,5 @@
+id = "overhead"
+name = "Overhead"
+description = "Straight down from above."
+prompt_suffix = "overhead top-down shot, the camera directly above pointing straight down, flat graphic composition"
+applies_to = ["t2i"]

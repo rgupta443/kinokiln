@@ -203,7 +203,8 @@ fn fit(
 
 fn zoompan(m: Motion, frames: u64, focus: (f64, f64)) -> String {
     let n = num((frames.max(2) - 1) as f64);
-    let p = format!("on/{n}");
+    // Eased at both ends (half a cosine), so a move starts and lands softly.
+    let p = format!("(0.5-0.5*cos(PI*on/{n}))");
     // Zooms close in on the focus point; pans move along one axis and keep it on the other.
     let fx = format!("max(0,min(iw-iw/zoom,iw*{}-iw/zoom/2))", num(focus.0));
     let fy = format!("max(0,min(ih-ih/zoom,ih*{}-ih/zoom/2))", num(focus.1));
@@ -211,6 +212,8 @@ fn zoompan(m: Motion, frames: u64, focus: (f64, f64)) -> String {
         Motion::None => ("1".to_string(), "0".to_string(), "0".to_string()),
         Motion::ZoomIn => (format!("1+0.12*{p}"), fx, fy),
         Motion::ZoomOut => (format!("1.12-0.12*{p}"), fx, fy),
+        Motion::PushIn => (format!("1+0.35*{p}"), fx, fy),
+        Motion::PullOut => (format!("1.35-0.35*{p}"), fx, fy),
         Motion::PanLeft => ("1.12".into(), format!("(iw-iw/zoom)*(1-{p})"), fy),
         Motion::PanRight => ("1.12".into(), format!("(iw-iw/zoom)*{p}"), fy),
         Motion::PanUp => ("1.12".into(), fx, format!("(ih-ih/zoom)*(1-{p})")),
@@ -553,7 +556,7 @@ mod tests {
             "image fitted at 3x for the move"
         );
         assert!(
-            g.contains("zoompan=z='1+0.12*on/59':x='max(0,min(iw-iw/zoom,iw*0.5-iw/zoom/2))'"),
+            g.contains("zoompan=z='1+0.12*(0.5-0.5*cos(PI*on/59))':x='max(0,min(iw-iw/zoom,iw*0.5-iw/zoom/2))'"),
             "{g}"
         );
         assert!(g.contains("crop=3240:5760:(iw-3240)*0.5:(ih-5760)*0.5"));

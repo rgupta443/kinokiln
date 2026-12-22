@@ -1,0 +1,5 @@
+id = "wide"
+name = "Wide"
+description = "The whole body and the place around it."
+prompt_suffix = "wide shot, the subject seen head to toe with the surroundings visible, 24mm lens, eye level"
+applies_to = ["t2i"]

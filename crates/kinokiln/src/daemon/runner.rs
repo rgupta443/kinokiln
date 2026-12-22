@@ -621,10 +621,19 @@ impl Runner {
             .and_then(Value::as_str)
             .unwrap_or("t2i")
             .to_string();
+        let mut params = job.params.clone();
+        if spec.has_feature("prompt_batch") {
+            // Clips queued behind this one: the engine encodes their prompts in the same
+            // pass. Only the worker sees this; the job keeps the parameters it was given.
+            let upcoming = store.upcoming_prompts(&spec.id, 16).unwrap_or_default();
+            if let Some(p) = params.as_object_mut() {
+                p.insert("_upcoming_prompts".into(), serde_json::json!(upcoming));
+            }
+        }
         let run = ToWorker::Run {
             job_id: job.id.clone(),
             task,
-            params: job.params.clone(),
+            params,
             inputs,
             out_dir: out_dir.to_string_lossy().into_owned(),
         };

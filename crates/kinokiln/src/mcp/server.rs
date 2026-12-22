@@ -66,6 +66,9 @@ pub struct ImageGenerateArgs {
     pub seed: Option<i64>,
     /// Style preset id from presets_list (kind "style").
     pub style: Option<String>,
+    /// Shot size or camera angle preset id from presets_list kind "angle" (e.g. low-angle,
+    /// over-the-shoulder, close-up).
+    pub angle: Option<String>,
     /// Things to avoid (only for engines with the negative_prompt feature).
     pub negative_prompt: Option<String>,
     /// Reference images (asset ids or absolute paths) for engines with the reference_image
@@ -480,7 +483,7 @@ pub struct CharacterSaveArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PresetsListArgs {
-    /// Preset kind: "style" (default) or "camera".
+    /// Preset kind: "style" (default), "angle" or "camera".
     pub kind: Option<String>,
     /// Return one preset in full.
     pub id: Option<String>,
@@ -733,6 +736,7 @@ impl KinokilnMcp {
         put(&mut params, "width", a.width);
         put(&mut params, "height", a.height);
         put(&mut params, "style", a.style);
+        put(&mut params, "angle", a.angle);
         put(&mut params, "negative_prompt", a.negative_prompt);
         put(&mut params, "steps", a.steps);
         if let Some(loras) = a.loras {
@@ -1465,8 +1469,8 @@ impl KinokilnMcp {
     }
 
     #[tool(
-        description = "List presets: kind \"style\" (looks, pass as `style` to image_generate) \
-        or \"camera\" (camera moves, pass as `camera` to video_generate)."
+        description = "List presets: kind \"style\" (looks, pass as `style` to image_generate), \
+        \"angle\" (shot sizes and camera angles, pass as `angle` to image_generate) or \"camera\" (camera moves, pass as `camera` to video_generate)."
     )]
     async fn presets_list(&self, Parameters(a): Parameters<PresetsListArgs>) -> ToolResult {
         let mut path = format!(
