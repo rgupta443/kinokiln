@@ -20,7 +20,8 @@ Manifest ``[ltx]`` table:
     repo = "dgrauet/ltx-2.3-mlx-q4"
     files = [...]             # allow_patterns for the pack
     gemma_repo = "mlx-community/gemma-3-12b-it-4bit"
-    low_ram_streaming = false # stream transformer blocks from disk (slower, less memory)
+    low_ram_streaming = true  # stream transformer blocks from disk instead of holding them
+    decode_budget_gb = 5      # peak the VAE decode plans its tiles for
 """
 
 from __future__ import annotations
@@ -78,7 +79,7 @@ def _pipeline_class():
 
         def _encode_text(self, prompt):
             return encode_cached(self.__dict__.setdefault("_encoded", {}), prompt, self.upcoming,
-                                 super()._encode_text)
+                                 lambda prompts: encode_in_turn(self.prompt_encoder, prompts))
 
         def generate_plain(self, prompt, output_path, height, width, num_frames, **kwargs):
             return DistilledPipeline.generate_and_save(self, prompt, output_path, height, width, num_frames,
@@ -89,29 +90,60 @@ def _pipeline_class():
 
 #: Encoded prompts kept in a worker (tens of MB each at most).
 ENCODED_MAX = 24
+#: Prompts taken through the text encoder together. What it hands to the connector is about
+#: 0.4 GB a prompt, held while the two swap places.
+ENCODE_GROUP = 4
 
 
-def encode_cached(cache: dict[str, Any], prompt: str, upcoming: tuple[str, ...], encode) -> Any:
-    """``encode(prompt)``, remembered in ``cache``. On a miss the ``upcoming`` prompts are
-    encoded too, while the text encoder is loaded. Oldest entries go first when full."""
+def encode_cached(cache: dict[str, Any], prompt: str, upcoming: tuple[str, ...], encode_all: Any) -> Any:
+    """The encoded ``prompt``, remembered in ``cache``. On a miss the ``upcoming`` prompts are
+    encoded too, in the same pass (``encode_all(prompts)`` returns one result for each).
+    Oldest entries go first when full."""
     if prompt not in cache:
         wanted = dict.fromkeys([prompt, *upcoming][:ENCODED_MAX])
-        for text in wanted:
-            if text not in cache:
-                cache[text] = _computed(encode(text))
+        new = [text for text in wanted if text not in cache]
+        cache.update(zip(new, encode_all(new), strict=True))
         for old in [k for k in cache if k not in wanted][: max(0, len(cache) - ENCODED_MAX)]:
             del cache[old]
     return cache[prompt]
 
 
-def _computed(pair: Any) -> Any:
-    """Run the encoder now, one prompt at a time, instead of holding it in a lazy graph."""
+def encode_in_turn(encoder: Any, prompts: list[str]) -> list[Any]:
+    """Encode prompts with Gemma (8 GB) and the connector (6.3 GB) in memory one after the
+    other. The package's ``PromptEncoder`` loads both before it starts, which made reading
+    the prompt the most memory-hungry part of a clip."""
+    max_length = int(os.environ.get("LTX2_GEMMA_MAX_LENGTH", "1024"))
+    # ``load`` fills in whichever half is None, so a stand-in keeps the other half out.
+    absent = object()
+    results = []
+    try:
+        for i in range(0, len(prompts), ENCODE_GROUP):
+            encoder._feature_extractor = absent
+            encoder.load()
+            states = [_computed(encoder._text_encoder.encode_all_layers(p, max_length=max_length))
+                      for p in prompts[i : i + ENCODE_GROUP]]
+            encoder.free()
+            encoder._text_encoder = absent
+            encoder.load()
+            while states:
+                layers, mask = states.pop(0)
+                results.append(_computed(encoder._feature_extractor(layers, attention_mask=mask)))
+                del layers, mask
+            encoder.free()
+    finally:
+        encoder.free()
+    return results
+
+
+def _computed(arrays: Any) -> Any:
+    """Compute now, one prompt at a time, instead of holding it in a lazy graph (which would
+    also keep the model that made it alive)."""
     import sys
 
     mx = sys.modules.get("mlx.core")
     if mx is not None:
-        mx.eval(pair)
-    return pair
+        mx.eval(arrays)
+    return arrays
 
 
 class LtxVideoEngine(Engine):
@@ -122,6 +154,7 @@ class LtxVideoEngine(Engine):
         self.files: list[str] = list(cfg["files"])
         self.gemma_repo: str = cfg["gemma_repo"]
         self.low_ram_streaming = bool(cfg.get("low_ram_streaming", False))
+        self.decode_budget_gb = cfg.get("decode_budget_gb")
         self.model_dir = models_dir("ltx", self.repo.split("/")[-1])
         self.gemma_dir = models_dir("ltx", self.gemma_repo.split("/")[-1])
         self.pipe = None
@@ -138,6 +171,8 @@ class LtxVideoEngine(Engine):
     def _open(self) -> None:
         # Everything is local from here on; never let the pipeline download on its own.
         os.environ["HF_HUB_OFFLINE"] = "1"
+        if self.decode_budget_gb:
+            os.environ.setdefault("LTX2_VAE_DECODE_BUDGET_GB", str(self.decode_budget_gb))
         self.pipe = _pipeline_class()(
             str(self.model_dir),
             gemma_model_id=str(self.gemma_dir),

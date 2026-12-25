@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from kinokiln_worker.base import Cancelled, Input, RunContext
-from kinokiln_worker.engines.ltx_video import ENCODED_MAX, LtxVideoEngine, encode_cached
+from kinokiln_worker.engines.ltx_video import ENCODE_GROUP, ENCODED_MAX, LtxVideoEngine, encode_cached, encode_in_turn
 
 MANIFEST = {
     "id": "ltx-2-3",
@@ -131,9 +131,9 @@ def test_not_installed_is_a_clear_error(tmp_path, monkeypatch):
 def test_queued_prompts_are_encoded_in_one_pass(tmp_path):
     cache, seen = {}, []
 
-    def encode(text):
-        seen.append(text)
-        return text.upper()
+    def encode(texts):
+        seen.extend(texts)
+        return [t.upper() for t in texts]
 
     assert encode_cached(cache, "a", ("b", "a", "c"), encode) == "A"
     assert seen == ["a", "b", "c"]
@@ -145,3 +145,41 @@ def test_queued_prompts_are_encoded_in_one_pass(tmp_path):
     eng, ctx, _, _ = make(tmp_path)
     eng.run("t2v", dict(PARAMS, _upcoming_prompts=["next"]), [], ctx)
     assert eng.pipe.upcoming == ("next",)
+
+
+class StubEncoder:
+    """The package's PromptEncoder: ``load`` fills in whichever half is None."""
+
+    def __init__(self, fail_on=None):
+        self._text_encoder = self._feature_extractor = None
+        self.loads, self.fail_on = [], fail_on
+
+    def load(self):
+        if self._text_encoder is None:
+            self._text_encoder = self
+            self.loads.append("gemma")
+        if self._feature_extractor is None:
+            self._feature_extractor = lambda layers, attention_mask: (layers, attention_mask)
+            self.loads.append("connector")
+        assert not (self._text_encoder is self and callable(self._feature_extractor)), "both in memory"
+
+    def free(self):
+        self._text_encoder = self._feature_extractor = None
+
+    def encode_all_layers(self, prompt, max_length):
+        if prompt == self.fail_on:
+            raise RuntimeError("no")
+        return f"layers {prompt}", max_length
+
+
+def test_text_encoder_and_connector_are_never_loaded_together():
+    enc = StubEncoder()
+    prompts = [f"p{i}" for i in range(ENCODE_GROUP + 1)]
+    assert encode_in_turn(enc, prompts) == [(f"layers {p}", 1024) for p in prompts]
+    assert enc.loads == ["gemma", "connector"] * 2, "one round per group"
+    assert enc._text_encoder is None and enc._feature_extractor is None
+
+    enc = StubEncoder(fail_on="bad")
+    with pytest.raises(RuntimeError):
+        encode_in_turn(enc, ["bad"])
+    assert enc._text_encoder is None and enc._feature_extractor is None, "freed after a failure"
