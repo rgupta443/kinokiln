@@ -569,6 +569,11 @@ async fn gallery_library_views() {
         [second.as_str()],
         "the second page"
     );
+    assert_eq!(
+        ids("limit=10&films=true").await,
+        Vec::<String>::new(),
+        "pictures are not films"
+    );
     // The lighthouse was edited, so it is an ingredient of the result.
     assert_eq!(
         ids("limit=10&finished=true").await,

@@ -41,8 +41,11 @@
       <div class="head">
         <div class="head-title" id="head-title"></div>
         <div class="tools">
-          <label class="check" title="Leave out clips, start frames, voice lines and reference images that a later result was made from">
+          <label class="check" title="Leave out clips, start frames, voice lines and reference images that a later result was made from, and their unused takes">
             <input type="checkbox" id="finished"><span id="finished-label">Hide ingredients</span>
+          </label>
+          <label class="check" hidden title="Also show the clips, images, voice lines and music its versions were made from, with the takes that were not used">
+            <input type="checkbox" id="pieces"><span>Show pieces</span>
           </label>
           <select id="sort" aria-label="Sort">
             <option value="newest">Newest first</option>

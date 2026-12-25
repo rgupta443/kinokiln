@@ -82,14 +82,19 @@ see its renders.
 **Gallery.** The page at the daemon's address is where you look at, sort out and clean up
 what was made:
 
-- The sidebar is the way around: all media or one kind, what you starred, each project
+- It opens on **Films**: the newest version of each project, and edits and motion graphics
+  made outside one. (With no films yet, it opens on all media.) A project's page lists its
+  versions; "Show pieces" there adds every clip, image, voice line and song they were made
+  from, with the takes that were not used.
+- The sidebar is the way around: films, all media or one kind, what you starred, each project
   (draft), each character, your own tags, and the Trash, with a count beside each. The
   Mac's memory, pressure level and loaded models sit at the bottom.
 - The library is grouped by day in rows that keep every picture's shape, newest first (or
   oldest, or best rated), at the thumbnail size you choose. A finished video is assembled
   from pieces (start frames, short clips, voice lines, music), and each piece is kept so
   the edit can be revised. "Hide ingredients", on unless you turn it off, leaves out
-  whatever a later result was made from, which is about half of a busy library; they
+  whatever a later result was made from and its other takes (made from the same prompt but
+  not used, unless you starred them), which is well over half of a busy library; they
   stay one click away under "Made from" in the result's details, and a search, a tag or a
   character always shows everything.
 - Click a tile's circle (or shift-click for a range, or "Select" beside a day) to act on

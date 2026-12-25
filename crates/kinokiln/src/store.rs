@@ -134,8 +134,13 @@ pub struct AssetQuery {
     /// Only assets rated at least this.
     pub min_rating: Option<i64>,
     /// Leave out ingredients: assets that something still in the library was made from
-    /// (a clip in an edit, a start frame, a voice line, a reference image).
+    /// (a clip in an edit, a start frame, a voice line, a reference image), and the other
+    /// takes of one.
     pub finished: bool,
+    /// Only finished films (see `IS_FILM`).
+    pub films: bool,
+    /// Only a project's renders and everything they were made from, other takes included.
+    pub pieces_of: Option<String>,
     pub sort: AssetSort,
     pub offset: usize,
 }
@@ -151,8 +156,34 @@ pub enum AssetSort {
 }
 
 /// True for an asset that a live asset was made from.
-const IS_INGREDIENT: &str = "EXISTS (SELECT 1 FROM asset_parents p JOIN assets c ON c.id = p.child \
+const IS_USED: &str = "EXISTS (SELECT 1 FROM asset_parents p JOIN assets c ON c.id = p.child \
     WHERE p.parent = assets.id AND c.deleted_at IS NULL)";
+
+/// True for a used asset, and for its other takes: generated from the same words but not
+/// used, unless someone starred it.
+const IS_INGREDIENT: &str = "(assets.id IN (SELECT p.parent FROM asset_parents p \
+      JOIN assets c ON c.id = p.child WHERE c.deleted_at IS NULL) \
+    OR (assets.origin = 'generated' AND COALESCE(assets.rating, 0) = 0 \
+      AND (assets.kind, assets.prompt) IN (SELECT u.kind, u.prompt FROM assets u \
+        JOIN asset_parents p ON p.parent = u.id JOIN assets c ON c.id = p.child \
+        WHERE u.origin = 'generated' AND c.deleted_at IS NULL)))";
+
+/// True for a finished film: an edit or a motion graphics render that nothing else uses, and
+/// of a project only the newest render. A second or less is a still made as a video.
+const IS_FILM: &str = "(assets.origin IN ('assembled', 'motion') \
+    AND COALESCE(assets.duration_s, 0) > 1 \
+    AND (assets.project IS NULL OR NOT EXISTS (SELECT 1 FROM assets n \
+      WHERE n.project = assets.project AND n.deleted_at IS NULL \
+      AND (n.created_at, n.id) > (assets.created_at, assets.id))))";
+
+/// The renders of project ?13, what they were made from (and that from, and so on), and the
+/// other takes of those.
+const PIECES: &str = "WITH RECURSIVE made(id) AS ( \
+      SELECT id FROM assets WHERE project = ?13 \
+      UNION SELECT p.parent FROM asset_parents p JOIN made ON p.child = made.id) \
+    SELECT id FROM made UNION SELECT t.id FROM assets t WHERE t.origin = 'generated' \
+      AND (t.kind, t.prompt) IN (SELECT m.kind, m.prompt FROM assets m \
+        JOIN made ON made.id = m.id WHERE m.origin = 'generated')";
 
 #[derive(Debug, Default, Clone)]
 pub struct AssetUpdate {
@@ -574,6 +605,8 @@ impl Store {
              AND (CASE WHEN ?8 THEN deleted_at IS NOT NULL ELSE ?5 OR deleted_at IS NULL END) \
              AND (?9 IS NULL OR COALESCE(rating, 0) >= ?9) \
              AND (NOT ?10 OR NOT {IS_INGREDIENT}) \
+             AND (NOT ?12 OR ({IS_FILM} AND NOT {IS_USED})) \
+             AND (?13 IS NULL OR id IN ({PIECES})) \
              ORDER BY {order} LIMIT ?7 OFFSET ?11"
         ))?;
         let rows = stmt.query_map(
@@ -588,7 +621,9 @@ impl Store {
                 q.only_deleted,
                 q.min_rating,
                 q.finished,
-                q.offset as i64
+                q.offset as i64,
+                q.films,
+                q.pieces_of
             ],
             asset_from_row,
         )?;
@@ -602,7 +637,8 @@ impl Store {
         let mut counts = conn.query_row(
             &format!(
                 "WITH a AS (SELECT kind, COALESCE(rating, 0) > 0 AS starred, \
-                   deleted_at IS NOT NULL AS gone, {IS_INGREDIENT} AS used FROM assets) \
+                   deleted_at IS NOT NULL AS gone, {IS_INGREDIENT} AS used, \
+                   {IS_FILM} AND NOT {IS_USED} AS film FROM assets) \
                  SELECT \
                    COALESCE(SUM(NOT gone AND (NOT ?1 OR NOT used)), 0), \
                    COALESCE(SUM(NOT gone AND (NOT ?1 OR NOT used) AND kind = 'image'), 0), \
@@ -610,7 +646,8 @@ impl Store {
                    COALESCE(SUM(NOT gone AND (NOT ?1 OR NOT used) AND kind = 'audio'), 0), \
                    COALESCE(SUM(NOT gone AND (NOT ?1 OR NOT used) AND starred), 0), \
                    COALESCE(SUM(NOT gone AND used), 0), \
-                   COALESCE(SUM(gone), 0) \
+                   COALESCE(SUM(gone), 0), \
+                   COALESCE(SUM(NOT gone AND film), 0) \
                  FROM a"
             ),
             [finished],
@@ -623,6 +660,7 @@ impl Store {
                     starred: r.get(4)?,
                     ingredients: r.get(5)?,
                     trash: r.get(6)?,
+                    films: r.get(7)?,
                     tags: vec![],
                 })
             },
@@ -1060,6 +1098,65 @@ mod tests {
         );
         let c = s.library_counts(true).unwrap();
         assert_eq!((c.all, c.image, c.ingredients), (3, 1, 1));
+
+        // Films: the newest render of a project, not the older one, nor a clip or a still.
+        let mut newer = asset(None, "the edit, again", &["project:reel"]);
+        let mut frame = asset(None, "a still", &[]);
+        let mut older = asset(None, "the first edit", &["project:reel"]);
+        for (a, origin, project, secs, at) in [
+            (&mut older, "assembled", Some("reel"), 12.0, 300.0),
+            (&mut newer, "assembled", Some("reel"), 12.0, 301.0),
+            (&mut frame, "motion", None, 0.1, 302.0),
+        ] {
+            a.kind = "video".into();
+            a.origin = origin.into();
+            a.project = project.map(Into::into);
+            a.duration_s = Some(secs);
+            a.created_at = at;
+        }
+        let mut take = asset(None, "asset 0", &[]); // the same words as the image in use
+        take.created_at = 50.0;
+        s.insert_asset(&take, &[]).unwrap();
+        let clip = InputRef {
+            asset_id: made[0].clone(),
+            role: "clip".into(),
+        };
+        s.insert_asset(&older, std::slice::from_ref(&clip)).unwrap();
+        s.insert_asset(&newer, &[clip]).unwrap();
+        s.insert_asset(&frame, &[]).unwrap();
+        let films = AssetQuery {
+            films: true,
+            ..Default::default()
+        };
+        assert_eq!(ids(films.clone()), [newer.id.as_str()]);
+        assert_eq!(s.library_counts(false).unwrap().films, 1);
+        let pieces = AssetQuery {
+            pieces_of: Some("reel".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            ids(pieces),
+            [
+                newer.id.as_str(),
+                older.id.as_str(),
+                made[0].as_str(),
+                take.id.as_str()
+            ],
+            "the renders, what they used and its other take"
+        );
+        let finished = AssetQuery {
+            finished: true,
+            ..Default::default()
+        };
+        assert!(!ids(finished.clone()).contains(&take.id), "another take");
+        rate(&take.id, 5);
+        assert!(ids(finished).contains(&take.id), "starred, so kept in view");
+        // With the newest render in the trash, the one before it is the film again.
+        s.update_asset(&newer.id, &trash).unwrap();
+        assert_eq!(ids(films), [older.id.as_str()]);
+        for id in [&older.id, &frame.id, &take.id] {
+            s.update_asset(id, &trash).unwrap();
+        }
 
         // Once the edit is in the trash, the image it used is no longer an ingredient.
         s.update_asset(&edit.id, &trash).unwrap();

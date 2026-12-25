@@ -100,8 +100,10 @@ pub struct LibraryCounts {
     pub video: i64,
     pub audio: i64,
     pub starred: i64,
-    /// Live assets that something else in the library was made from.
+    /// Live assets that something else in the library was made from, and their other takes.
     pub ingredients: i64,
+    /// Finished films: the newest render of each project, and edits outside projects.
+    pub films: i64,
     pub trash: i64,
     pub tags: Vec<TagCount>,
 }

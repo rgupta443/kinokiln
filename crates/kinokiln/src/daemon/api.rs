@@ -270,9 +270,14 @@ struct AssetsQuery {
     /// `only` lists the trash.
     deleted: Option<String>,
     min_rating: Option<i64>,
-    /// Leave out ingredients (assets something else was made from).
+    /// Leave out ingredients (assets something else was made from, and their other takes).
     #[serde(default)]
     finished: bool,
+    /// Only finished films.
+    #[serde(default)]
+    films: bool,
+    /// A project's id: its renders and everything they were made from.
+    pieces_of: Option<String>,
     #[serde(default)]
     sort: AssetSort,
 }
@@ -304,6 +309,8 @@ async fn search_assets(
         only_deleted: q.deleted.as_deref() == Some("only"),
         min_rating: q.min_rating,
         finished: q.finished,
+        films: q.films,
+        pieces_of: q.pieces_of,
         sort: q.sort,
         offset: q.offset,
     })?;
