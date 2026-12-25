@@ -9,8 +9,9 @@ license_url = "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2"
 # Chosen as the default video model with its conditional licence (see license_conditions).
 commercial_ok = true
 license_conditions = "Commercial use is free only for organisations under US$10M annual revenue (larger ones need a Lightricks licence). Disclose that the content is AI-generated where it is published; no deepfakes of real people without consent."
-# Measured on the M4 Max (whole-process footprint) with low_ram_streaming: 8.7 GB for 4 s at
-# 704x384 (87-104 s), 10.1 GB for an 8 s talking clip at 640x768 with prompts queued behind it.
+# Measured on the M4 Max (whole-process footprint) with low_ram_streaming: 9.7 GB for 4 s at
+# 704x384 (87-105 s). With the MLX cache capped at 0.5 GB instead of 4: 8.7 GB, and 10.1 GB
+# for an 8 s talking clip at 640x768 with prompts queued behind it.
 # Holding the transformer, and Gemma beside its connector, took 16-19 GB.
 peak_memory_gb = 12.0
 priority = 20

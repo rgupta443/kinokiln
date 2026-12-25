@@ -61,7 +61,7 @@ next clip carries on from there.
 - When the rest of the line is only trailing silence, there is no `soundtrack_note`: the
   clip already covers everything said.
 
-Timing at 640x768: an 8 s talking clip takes about 6-7 minutes (10 GB peak), a 3 s one
+Timing at 640x768: an 8 s talking clip takes about 6-7 minutes (about 11 GB peak), a 3 s one
 about 2 minutes. A 10 s line in two clips is about 7 minutes, and joining them a few
 seconds.
 
@@ -134,7 +134,7 @@ per clip.
 - Default size is 768 px on the long side.
 - Measured on this Mac for 5 s clips with sound: about 2.3 min at 768x448 (16:9) and
   about 3.4 min at 640x768 (4:5). Time grows with pixels x seconds. Other models are
-  unloaded while a clip renders (it uses about 9-10 GB).
+  unloaded while a clip renders (it uses about 10 GB).
 - Queue the clips of one film together: the prompts of clips already waiting are encoded
   in one pass, which saves several seconds on each clip after the first.
 - Camera moves can overshoot: a `dolly-in` may end tighter than you want. Say where the
