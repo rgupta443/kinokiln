@@ -79,6 +79,13 @@ Queue them together with `wait_s: 0`, then `jobs_wait`:
   character is drawn into it. Add "exactly one <character> in the picture" to wide shots,
   which tend to draw two.
 
+- Look at the first stills, then pass a good one as `references` for the shots that share its
+  place or props, and for every shot without a character: otherwise glasses, stalls and rooms
+  change, and shots of only hands or objects can come out as flat 2D drawings.
+- With two characters in a shot, give each a place and a job ("behind the counter, Sheru
+  pours; on the stool in front, Baba holds out a glass"), or they swap roles. `angle` with
+  "over the shoulder" draws the character twice: describe the view in words.
+
 Check each still against the character's
 reference: face, hair, clothes, number of people, hands, and objects that float. A flaw in
 the still stays in the clip. A still costs about 15 s, a clip about 90 s.
@@ -102,6 +109,13 @@ Queue all together, so the video model loads once and the prompts are encoded in
 camera=...)` with only the movement in the prompt. Use `static` for most shots and
 `push-in-close` or `dolly-in` for a few. `crane-down` can leave the character and end on
 rooftops: avoid it when the shot must stay on someone.
+Say what must not change too ("the cat stays behind the counter", "the kettle stays on the
+stove"), or it may walk off or vanish. Anyone listening while a voice line plays keeps "his
+mouth closed", or the line seems to be theirs.
+
+A talking clip takes its length from the voice line: pad the line with silence first
+(`ffmpeg -af "adelay=500:all=1,apad=whole_dur=3.6"`), so there is a look before it and a
+reaction after.
 
 Look at several frames of every clip, the last second included, with
 `assets_get(frames_at=[...])`: objects that do not belong tend to appear late, when the
@@ -111,14 +125,18 @@ otherwise render again with a new seed or `static`.
 ## 5. Final cut
 
 The rough cut's project with clips for stills, 1080p, 24 fps:
-- Every clip `mute: true` except a talking one, cut to its shot's length, hard cuts.
+- Every clip `mute: true`, cut to its shot's length, hard cuts. For a talking clip put its
+  padded voice line on the voice track at the clip's start: music ducks under voice tracks,
+  not under a clip's own sound. The warning that someone speaks in the clip is then expected.
 - Voice lines at their `start_s`, with no line starting before the last one ends and none
-  over the turn or a talking clip. Music with a `fade_out_s`; captions `clean`, `small`,
+  over the turn. Music with a `fade_out_s`; captions `clean`, `small`,
   `max_words: 9`.
 - Title and closing line as `texts`, clear of faces (`top_left` and `bottom` worked). For an
   animated title use a `video_motion` scene (`example/title.html` in `kinokiln-motion`).
 - Read `warnings`, and read every caption against the script: names and homophones are often
   misheard (`fix` corrects them).
+- Transcribe the film. If a line is missing or garbled, transcribe those seconds alone
+  before changing anything: long music confuses the transcriber.
 
 Then look at a frame every two seconds of the finished film, and put the critic's first
 question to those frames alone.
