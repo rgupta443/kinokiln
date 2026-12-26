@@ -258,3 +258,13 @@ archive, its `.sha256` and `install.sh`.
 | `allow_noncommercial` | false | Enable engines whose licence forbids commercial use (outputs are labelled) |
 | `cancel_grace_s` | 3 | How long a cancelled job may take to stop before its worker is killed |
 | `font` | (Avenir Next) | Font file for captions and titles in assembled videos |
+
+## Licence
+
+Kinokiln's code is under the [Apache License 2.0](LICENSE), copyright 2026 Rahul Gupta.
+
+The AI models are not part of it. Each is downloaded from its makers and keeps its own licence,
+shown in the table above. LTX-2.3 and LTX-2.5 are not open source: commercial use is free only
+for organisations with less than US$10M a year in revenue, and their licences do not allow
+products that compete with Lightricks. Read a model's licence before you use what it makes
+commercially.

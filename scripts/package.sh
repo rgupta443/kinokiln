@@ -19,8 +19,7 @@ name=kinokiln-macos-arm64
 out=target/package/$name
 rm -rf "$out" && mkdir -p "$out/bin"
 cp "target/package/$target/release/kinokiln" "$out/bin/"
-git archive HEAD README.md install.sh presets engines .claude/skills ':!engines/tests' | tar x -C "$out"
-[ ! -f LICENSE ] || cp LICENSE "$out/"
+git archive HEAD LICENSE NOTICE README.md install.sh presets engines .claude/skills ':!engines/tests' | tar x -C "$out"
 
 if grep -aqF "$HOME" "$out/bin/kinokiln"; then
   echo "The program contains the path of your home folder." >&2

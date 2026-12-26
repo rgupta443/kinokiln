@@ -3,6 +3,7 @@ name = "kinokiln-worker"
 version = "0.1.0"
 description = "Model workers for Kinokiln: one process per loaded engine, driven by the Kinokiln daemon over NDJSON."
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "ltx-core-mlx",
