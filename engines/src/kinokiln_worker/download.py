@@ -12,6 +12,14 @@ from typing import Iterable
 from kinokiln_worker.base import RunContext
 
 
+XET_BUFFERS = {
+    "HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_SIZE": str(512 * 1024**2),
+    "HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_PERFILE_SIZE": str(128 * 1024**2),
+    "HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_LIMIT": str(1024**3),
+    "HF_XET_DISABLE_MEMORY_DERIVED_DOWNLOAD_BUFFERS": "1",
+}
+
+
 def models_dir(*parts: str) -> Path:
     return Path(os.environ.get("KINOKILN_HOME", Path.home() / "Kinokiln")).joinpath("models", *parts)
 
@@ -38,6 +46,10 @@ def pull_repos(
 ) -> None:
     """Download each ``(repo, folder, allow_patterns)`` not yet complete, then mark it
     complete. Progress is the bytes on disk against ``expected_gb``."""
+    # Read when the downloader is first imported. By default it holds up to 8 GB of a download
+    # in memory before writing it out.
+    for name, value in XET_BUFFERS.items():
+        os.environ.setdefault(name, value)
     from huggingface_hub import snapshot_download
 
     targets = list(targets)

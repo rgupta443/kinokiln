@@ -170,6 +170,10 @@ async fn setup(paths: &Paths, models: Option<&str>, claude: bool) -> anyhow::Res
     }
     let ids = crate::setup::choose_models(paths, &cfg, models)?;
     crate::setup::check_space(paths, &ids)?;
+    if !ids.is_empty() {
+        let c = DaemonClient::connect(paths, true).await?;
+        println!("\nWatch the progress in your browser: {}", c.gallery_url());
+    }
     for id in &ids {
         println!("\nInstalling {id}");
         pull(paths, id).await?;

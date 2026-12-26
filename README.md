@@ -175,8 +175,34 @@ Closing the lid still puts the Mac to sleep; the job continues when it wakes.
 
 ## Install
 
-Needs an Apple Silicon Mac with macOS 14 or later, [Homebrew](https://brew.sh) (for ffmpeg)
-and [Claude Code](https://claude.com/claude-code).
+### 1. What you need first
+
+- A Mac with Apple Silicon (M1 or later) and macOS 14 or later
+- [Claude Code](https://claude.com/claude-code)
+- Apple's command line tools, [Homebrew](https://brew.sh), [uv](https://docs.astral.sh/uv/)
+  and [ffmpeg](https://ffmpeg.org)
+- Free disk space: about 5 GB for the program, and up to 100 GB for the suggested models
+
+Run the lines for whatever you do not have yet:
+
+```bash
+# Apple's command line tools
+xcode-select --install
+
+# Homebrew (follow the "Next steps" it prints at the end)
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+
+# uv and ffmpeg
+brew install uv ffmpeg
+```
+
+Check them; each should print a version:
+
+```bash
+brew --version && uv --version && ffmpeg -version | head -1
+```
+
+### 2. Install Kinokiln
 
 ```bash
 curl -fsSL https://github.com/rgupta443/kinokiln/releases/latest/download/install.sh | bash
@@ -187,6 +213,9 @@ It puts the program in `~/Kinokiln/app`, creates its Python environment, connect
 memory for and asks before downloading any. The whole suggested set is about 100 GB. Run the
 same command again to update; `install.sh --uninstall` removes the program and leaves your
 films and models.
+
+While models download, open <http://127.0.0.1:7788/> to watch the progress. That page is the
+studio: your films, images and sounds appear there as they are made. It runs on your Mac only.
 
 More models later: `kinokiln pull <engine>`, or ask Claude.
 

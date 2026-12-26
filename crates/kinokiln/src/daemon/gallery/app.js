@@ -321,6 +321,7 @@ function renderJobs() {
   badge.hidden = live.length === 0;
   badge.textContent = String(live.length);
   renderNow(live);
+  if (!$("#empty").hidden) renderEmpty();
   if ($("#activity").hidden) return;
   const failed = (j) => ["failed", "interrupted"].includes(j.status);
   const shown = (state.jobFilter === "failed" ? jobs.filter(failed) : jobs).slice(0, 80);
@@ -340,9 +341,9 @@ function renderNow(live) {
   box.replaceChildren(
     el("span", { class: "spin" }),
     el("span", { class: "now-what" }, jobPrompt(j)),
-    el("span", { class: "now-stage" }, [j.engine, j.stage || j.status].filter(Boolean).join(" · ")),
+    el("span", { class: "now-stage" }, [j.kind !== "engine.pull" && j.engine, j.stage || j.status].filter(Boolean).join(" · ")),
     el("span", { class: "bar" }, el("i", { style: `width:${pct}%` })),
-    waiting > 0 && el("span", { class: "now-more" }, `+${waiting} waiting`),
+    ...(waiting > 0 ? [el("span", { class: "now-more" }, `+${waiting} waiting`)] : []),
     el("button", { class: "cancel", onclick: (e) => { e.stopPropagation(); cancelJob(j.id); } }, "Cancel"),
   );
 }
@@ -449,6 +450,11 @@ function renderGrid() {
   $("#more").hidden = state.done || state.assets.length === 0;
   layout();
   requestAnimationFrame(fillScreen);
+  renderEmpty();
+}
+
+// What to say when there is nothing to show; it changes with the jobs, too.
+function renderEmpty() {
   const empty = $("#empty");
   empty.hidden = state.assets.length > 0;
   if (!empty.hidden) {
@@ -456,6 +462,8 @@ function renderGrid() {
       : state.view === "trash" ? "The Trash is empty."
       : state.view === "starred" ? "Nothing is starred yet. Star something from its tile or its details."
       : state.tag ? "Nothing here yet."
+      : [...state.jobs.values()].some((j) => j.kind === "engine.pull" && LIVE.includes(j.status))
+        ? "Kinokiln is downloading its models. What you make will appear here; you can close this page and come back."
       : onlyFilms() && state.counts?.all ? "No finished films yet. Everything else is under All media."
       : "Nothing here yet. Ask Claude Code to generate something, for example “generate a cinematic photo of a lighthouse at dusk”.";
   }
