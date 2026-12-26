@@ -1,4 +1,4 @@
-"""LTX-2.3 video (Lightricks) on MLX via dgrauet/ltx-2-mlx: text-to-video and
+"""LTX-2.3 and LTX-2.5 video (Lightricks) on MLX via dgrauet/ltx-2-mlx: text-to-video and
 image-to-video with a synchronized soundtrack, using the distilled two-stage pipeline
 (half resolution, 2x latent upscale, full-resolution refine).
 
@@ -9,7 +9,7 @@ carries the original waveform, trimmed to the clip.
 
 Weights (`pull`): only the files the distilled pipeline needs are fetched from the 4-bit
 pack (about 20.5 GB of its 60 GB) plus the 4-bit Gemma 3 12B text encoder (8.1 GB), into
-local folders under ``~/Kinokiln/models/ltx``. Loading from local folders means the
+local folders under ``~/Kinokiln/models/ltx``. The 2.5 pack carries its own text encoder. Loading from local folders means the
 pipeline never starts a download of its own.
 
 Progress and cancel use the pipeline's per-step hook (``pipeline.stepwise``), which the
@@ -19,7 +19,7 @@ cancel request unwinds the denoising loop.
 Manifest ``[ltx]`` table:
     repo = "dgrauet/ltx-2.3-mlx-q4"
     files = [...]             # allow_patterns for the pack
-    gemma_repo = "mlx-community/gemma-3-12b-it-4bit"
+    gemma_repo = "mlx-community/gemma-3-12b-it-4bit"  # unless the pack has its own
     low_ram_streaming = true  # stream transformer blocks from disk instead of holding them
     decode_budget_gb = 5      # peak the VAE decode plans its tiles for
 """
@@ -152,11 +152,11 @@ class LtxVideoEngine(Engine):
         cfg = manifest.get("ltx", {})
         self.repo: str = cfg["repo"]
         self.files: list[str] = list(cfg["files"])
-        self.gemma_repo: str = cfg["gemma_repo"]
+        self.gemma_repo: str | None = cfg.get("gemma_repo")
         self.low_ram_streaming = bool(cfg.get("low_ram_streaming", False))
         self.decode_budget_gb = cfg.get("decode_budget_gb")
         self.model_dir = models_dir("ltx", self.repo.split("/")[-1])
-        self.gemma_dir = models_dir("ltx", self.gemma_repo.split("/")[-1])
+        self.gemma_dir = models_dir("ltx", self.gemma_repo.split("/")[-1]) if self.gemma_repo else self.model_dir
         self.pipe = None
 
     # -- weights -----------------------------------------------------------------------
@@ -182,8 +182,10 @@ class LtxVideoEngine(Engine):
 
     def pull(self, ctx: RunContext) -> list[Output]:
         expected = sum(float(w.get("size_gb", 0)) for w in self.manifest.get("weights", []))
-        pull_repos(ctx, [(self.repo, self.model_dir, self.files), (self.gemma_repo, self.gemma_dir, None)],
-                   expected)
+        targets = [(self.repo, self.model_dir, self.files)]
+        if self.gemma_repo:
+            targets.append((self.gemma_repo, self.gemma_dir, None))
+        pull_repos(ctx, targets, expected)
         self._open()
         return []
 

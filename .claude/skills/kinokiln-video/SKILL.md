@@ -124,6 +124,20 @@ the camera breaks faces; use a moving still for it.
 Pass one as `camera`. It appends a precise camera sentence to the prompt. Use one move
 per clip.
 
+## LTX-2.5 (optional)
+
+`engine: "ltx-2-5"`, if `engines_list` shows it installed, takes the same calls and time.
+Compared on five shots with one seed each (2026-12):
+
+- **Better at keeping things as the still shows them:** a character walking into bright light
+  kept its size and the colour of its clothes, where 2.3 shrank and bleached it. Fabric is
+  sharper.
+- **Worse at holding still:** the camera creeps in on `static` shots. Starting the prompt with
+  "Static camera, fixed shot, no zoom." instead of the preset helps a little; longer
+  instructions make it worse.
+
+So stay with the default, and retry a shot on 2.5 when the subject changes or melts.
+
 ## Size, length, time
 
 - `aspect`: `9:16` reels/TikTok/stories, `16:9` YouTube/web, `1:1` or `4:5` feeds.

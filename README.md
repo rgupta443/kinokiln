@@ -118,6 +118,7 @@ what was made:
 | `seedvr2-3b` (8-bit) | upscale (output capped at ~4.2 MP) | Apache-2.0 | 7.3 GB | ~50 s for 1024 to 2048, 14.7-16.2 GB peak |
 | `birefnet` | background removal (CPU) | MIT | 1.0 GB | ~4 s per image, up to 15 GB RSS; unloads after 30 s idle |
 | `ltx-2-3` (4-bit, distilled) | text/image to video with sound | LTX-2 Community (free under US$10M revenue) | 28.6 GB | 5 s clip: ~135 s at 768x448, ~204 s at 640x768; 8 s talking clip at 640x768: ~6-7 min; ~10 GB peak (~11 GB for the longest talking clips), 0.3 GB held idle |
+| `ltx-2-5` (4-bit, distilled), optional | the same; ask for it with `engine` | LTX-2.x Community (free under US$10M revenue); gated on Hugging Face | 28.7 GB | 4 s clip at 704x384: ~91 s, 9.2-9.9 GB peak (12.2 GB when it reads several prompts) |
 | `qwen3-tts` (1.7B, 8-bit) | speech: 9 preset voices, designed voices, cloning | Apache-2.0 | 9.3 GB | 10 s of speech in 1.5-4.3 s (12 s first load), 4.9-5.5 GB peak, 3.5 GB held idle |
 | `ace-step-1-5` (turbo) | music: instrumentals and songs with lyrics | MIT | 10.1 GB | 30 s of music in 17-20 s (12 s first load), 10.5 GB peak (12.9 GB for 4 minutes), 3.7 GB held idle |
 | `musetalk` (1.5, fp16) | lip-sync existing video to new audio | MIT | 1.9 GB | ~10 frames/s (9 s of 640x768 in 27 s, 3.8 s of 1080x1296 in 13 s), 6.6 GB peak |

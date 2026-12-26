@@ -183,3 +183,22 @@ def test_text_encoder_and_connector_are_never_loaded_together():
     with pytest.raises(RuntimeError):
         encode_in_turn(enc, ["bad"])
     assert enc._text_encoder is None and enc._feature_extractor is None, "freed after a failure"
+
+
+def test_a_pack_with_its_own_text_encoder_is_the_only_download(tmp_path, monkeypatch):
+    monkeypatch.setenv("KINOKILN_HOME", str(tmp_path))
+    pulled = []
+    monkeypatch.setattr("kinokiln_worker.engines.ltx_video.pull_repos", lambda ctx, targets, gb: pulled.extend(targets))
+    monkeypatch.setattr(LtxVideoEngine, "_open", lambda self: None)
+    ctx = RunContext("j1", tmp_path, StubChannel(), threading.Event())
+    LtxVideoEngine(MANIFEST).run("pull", {}, [], ctx)
+    assert [repo for repo, *_ in pulled] == ["dgrauet/ltx-2.3-mlx-q4", "mlx-community/gemma-3-12b-it-4bit"]
+
+    pulled.clear()
+    eng = LtxVideoEngine({"id": "ltx-2-5", "ltx": {"repo": "dgrauet/ltx-2.5-mlx-q4", "files": ["*.json"]}})
+    eng.run("pull", {}, [], ctx)
+    assert [repo for repo, *_ in pulled] == ["dgrauet/ltx-2.5-mlx-q4"]
+    assert not eng._installed()
+    eng.model_dir.mkdir(parents=True)
+    (eng.model_dir / ".complete").write_text("")
+    assert eng._installed()
