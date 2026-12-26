@@ -1,0 +1,65 @@
+# Changelog
+
+What was added, and when. Nothing has been released yet: the first release will be 0.1.0.
+
+## Unreleased
+
+### 27 December 2026
+- The README lists what a Mac needs first, with the commands to install it.
+- The studio page says so while models are downloading.
+- Fixed: the full-size originals of Z-Image Turbo and FLUX.2 klein stayed on disk after their
+  smaller copies were saved, about 48 GB.
+- Downloads are set to hold about 1 GB in memory at most.
+
+### 26 December 2026
+- **Installer**: one command installs, updates or removes Kinokiln. `kinokiln setup` suggests the
+  models that fit the Mac's memory.
+- **LTX-2.5** as an optional video engine. LTX-2.3 stays the default.
+- Music needs 10.5 GB of memory instead of 28 GB, and the same seed gives the same song.
+- Static video shots no longer show a tripod.
+
+### 25 December 2026
+- Video clips need about 9 to 10 GB of memory instead of 16 to 19 GB.
+- The studio opens on finished films and hides unused takes.
+
+### 23 December 2026
+- **One-minute films**: a guided process from an idea to a finished film with a recurring
+  character, in which every shot is generated video.
+- Camera angles for stills, and new camera moves for video.
+- The Mac stays awake while there are jobs.
+
+### 14 December 2026
+- **Motion graphics**: product demos, titles and animated UI from an HTML scene
+  (`video_motion`).
+
+### 10 December 2026
+- The studio page rebuilt: navigation, selection, tags, search and a Trash that can be emptied.
+- The Kinokiln logo.
+- Fixed: FLUX.2 klein could not make an image without a reference image.
+
+### 9 December 2026
+- Kinokiln follows the Mac's memory: it unloads models when other apps need the room.
+- Image models need less memory, and keep almost none between jobs.
+
+### 8 December 2026
+- **Drafts**: edits are saved as projects, can be revised, and keep every version.
+
+### 4 December 2026
+- **Dubbing**: someone in an existing video says new audio, with matching lips
+  (`video_lipsync`).
+
+### 3 December 2026
+- **Talking clips**: a portrait says a voice line, with matching lips.
+
+### 2 December 2026
+- **Video editing**: clips, transitions, voice-over, music, captions and titles put together
+  into a finished video (`video_assemble`).
+
+### 30 November 2026
+- **Video** from text or from a still image, with LTX-2.3.
+- **Voices, music and transcription**, with Qwen3-TTS, ACE-Step 1.5 and Whisper.
+
+### 29 November 2026
+- **First version**: images made, edited, upscaled and cut out on the Mac, through an MCP
+  server, with a studio page in the browser.
+- **Characters** that stay the same from image to image.
