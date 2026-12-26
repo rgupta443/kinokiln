@@ -23,8 +23,8 @@ pub struct VideoInfo {
     pub has_audio: bool,
 }
 
-/// Find an ffmpeg tool: on PATH, else Homebrew's location (a daemon started from a GUI app
-/// may not have Homebrew on PATH).
+/// Find a command-line tool (ffmpeg, uv, claude): on PATH, else where Homebrew and the tools'
+/// own installers put them (a daemon started from a GUI app has neither on PATH).
 pub fn tool(name: &str) -> PathBuf {
     if let Some(dir) = std::env::var_os("PATH")
         .iter()
@@ -33,8 +33,13 @@ pub fn tool(name: &str) -> PathBuf {
     {
         return dir.join(name);
     }
-    for prefix in ["/opt/homebrew/bin", "/usr/local/bin"] {
-        let p = Path::new(prefix).join(name);
+    let home = std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/bin"));
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"]
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(home)
+    {
+        let p = dir.join(name);
         if p.is_file() {
             return p;
         }

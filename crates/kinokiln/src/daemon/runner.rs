@@ -507,7 +507,7 @@ impl Runner {
         }
         self.stage(job_id, 0.0, "installing the engine's Python environment");
         tracing::info!(project = %project.display(), "creating a worker environment with uv sync");
-        let out = Command::new(&self.shared.cfg.uv)
+        let out = Command::new(crate::video::tool(&self.shared.cfg.uv))
             .args(["sync", "--frozen", "--project"])
             .arg(&project)
             .output()

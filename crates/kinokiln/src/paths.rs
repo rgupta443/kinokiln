@@ -3,7 +3,7 @@
 //! Two roots:
 //! - the **home** (`KINOKILN_HOME`, default `~/Kinokiln`): database, assets, weights, runtime
 //!   files. Never inside the git repo.
-//! - the **repo** (`KINOKILN_REPO`, default: the source checkout this binary was built from):
+//! - the **repo** (`KINOKILN_REPO`, default: the checkout or installation the binary is in):
 //!   engine manifests, the Python worker project, shipped presets.
 
 use std::path::{Path, PathBuf};
@@ -140,13 +140,21 @@ fn user_home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// The source checkout. Overridable so an installed binary can point at a checkout.
+/// The folder with the engines, presets and skills: the one the binary is in, whether that is
+/// a source checkout (`target/release/kinokiln`) or an installation (`~/Kinokiln/app/bin/kinokiln`).
 pub fn repo_root() -> PathBuf {
     if let Some(p) = std::env::var_os("KINOKILN_REPO") {
         return PathBuf::from(p);
     }
-    let built_from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    built_from.canonicalize().unwrap_or(built_from)
+    std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .ok()
+        .and_then(|exe| {
+            exe.ancestors()
+                .find(|dir| dir.join("engines/manifest").is_dir())
+                .map(Path::to_path_buf)
+        })
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Where this process would get a Hugging Face token from. Workers run with `HF_HOME`

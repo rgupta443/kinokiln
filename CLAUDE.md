@@ -63,6 +63,9 @@ interface through the `kinokiln` MCP server.
     JS, plus `logo.svg` (the mark, also the favicon; `assets/icon.svg` is its app-icon
     form). Release builds embed them; a debug build reads them from the source tree on
     every request, so `cargo run -- serve` shows page edits on reload.
+  - `setup.rs` - `kinokiln setup`: which models to suggest for this Mac's memory, and connecting
+    Claude Code (MCP server, skills). `install.sh` runs it; `scripts/package.sh` builds the
+    archive that `install.sh` downloads.
   - `mcp/server.rs` - MCP tool definitions; `mcp/render.rs` - result formatting.
   - `library.rs`, `media.rs`, `store.rs` - assets on disk, native image ops, SQLite.
   - `video.rs`, `audio.rs` - ffprobe/ffmpeg: probing, frame grabs, contact sheets, waveforms.

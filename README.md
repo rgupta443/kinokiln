@@ -173,19 +173,46 @@ While there are jobs, Kinokiln keeps the Mac from idling to sleep, on battery to
 when the queue is empty (`keeping_awake` in `status`). The display may still turn off.
 Closing the lid still puts the Mac to sleep; the job continues when it wakes.
 
-## Setup
+## Install
+
+Needs an Apple Silicon Mac with macOS 14 or later, [Homebrew](https://brew.sh) (for ffmpeg)
+and [Claude Code](https://claude.com/claude-code).
+
+```bash
+curl -fsSL https://github.com/rgupta443/kinokiln/releases/latest/download/install.sh | bash
+```
+
+It puts the program in `~/Kinokiln/app`, creates its Python environment, connects Claude Code
+(the MCP server and the skills, in every session), then lists the models this Mac has the
+memory for and asks before downloading any. The whole suggested set is about 100 GB. Run the
+same command again to update; `install.sh --uninstall` removes the program and leaves your
+films and models.
+
+More models later: `kinokiln pull <engine>`, or ask Claude.
+
+| Memory | What to expect |
+|---|---|
+| 36 GB | What Kinokiln is developed and measured on |
+| 24 GB | Every model should fit; not tested yet |
+| 16 GB | Images and video should run with other apps closed; upscaling needs more. Not tested yet |
+| 8 GB | Speech and transcription only |
+
+## Build from source
 
 Requires Rust, [uv](https://docs.astral.sh/uv/) and ffmpeg.
 
 ```bash
 cargo build --release
-target/release/kinokiln setup      # creates the Python worker environments
+target/release/kinokiln setup      # creates the Python environment, offers the models
 target/release/kinokiln doctor
 target/release/kinokiln smoke      # generates a test image and prints the gallery URL
 ```
 
 Open this folder in Claude Code and approve the `kinokiln` MCP server when asked. The daemon
 starts on the first tool call.
+
+`scripts/package.sh` builds the archive that `install.sh` downloads. A release carries that
+archive, its `.sha256` and `install.sh`.
 
 ## Configuration
 

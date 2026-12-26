@@ -39,8 +39,16 @@ enum Cmd {
     Status,
     /// Check the installation and report problems.
     Doctor,
-    /// Create or update the Python worker environment (uv sync).
-    Setup,
+    /// Set up or update everything Kinokiln needs: the Python environment and the models.
+    Setup {
+        /// Models to download without asking: `all` the suggested ones, `none`, or ids
+        /// separated by commas.
+        #[arg(long)]
+        models: Option<String>,
+        /// Also make Kinokiln available in every Claude Code session on this Mac.
+        #[arg(long)]
+        claude: bool,
+    },
     /// Download and install an engine's weights.
     Pull {
         /// Engine id (see `kinokiln doctor`).
@@ -85,7 +93,7 @@ pub fn run() -> anyhow::Result<()> {
                 Ok(())
             }
             Cmd::Doctor => doctor(&paths).await,
-            Cmd::Setup => setup(&paths).await,
+            Cmd::Setup { models, claude } => setup(&paths, models.as_deref(), claude).await,
             Cmd::Pull { engine } => pull(&paths, &engine).await,
             Cmd::Smoke { engine, prompt } => smoke(&paths, &engine, &prompt).await,
         }
@@ -133,14 +141,17 @@ fn separate_envs(paths: &Paths) -> Vec<String> {
     envs
 }
 
-async fn setup(paths: &Paths) -> anyhow::Result<()> {
+async fn setup(paths: &Paths, models: Option<&str>, claude: bool) -> anyhow::Result<()> {
     let cfg = Config::load_or_init(&paths.config())?;
     let mut projects = vec![(None, paths.engines_dir())];
+    // The others are created with the first engine that needs them; here they are updated.
     for env in separate_envs(paths) {
-        projects.push((Some(env.clone()), paths.env_project(Some(&env))));
+        if paths.env_python(Some(&env)).exists() {
+            projects.push((Some(env.clone()), paths.env_project(Some(&env))));
+        }
     }
     for (env, project) in projects {
-        let status = tokio::process::Command::new(&cfg.uv)
+        let status = tokio::process::Command::new(crate::video::tool(&cfg.uv))
             .args(["sync", "--project"])
             .arg(&project)
             .status()
@@ -153,6 +164,15 @@ async fn setup(paths: &Paths) -> anyhow::Result<()> {
             "Worker environment ready: {}",
             paths.env_python(env.as_deref()).display()
         );
+    }
+    if claude {
+        crate::setup::connect_claude(paths).await?;
+    }
+    let ids = crate::setup::choose_models(paths, &cfg, models)?;
+    crate::setup::check_space(paths, &ids)?;
+    for id in &ids {
+        println!("\nInstalling {id}");
+        pull(paths, id).await?;
     }
     Ok(())
 }
@@ -168,7 +188,7 @@ async fn doctor(paths: &Paths) -> anyhow::Result<()> {
     };
     println!("home   {}", paths.home.display());
     println!("repo   {}", paths.repo.display());
-    let uv = std::process::Command::new(&cfg.uv)
+    let uv = std::process::Command::new(crate::video::tool(&cfg.uv))
         .arg("--version")
         .output();
     check(
@@ -194,16 +214,22 @@ async fn doctor(paths: &Paths) -> anyhow::Result<()> {
             if py.exists() {
                 py.display().to_string()
             } else {
-                "created when its engine is first installed (or run `kinokiln setup`)".into()
+                "created when its engine is first installed".into()
             }
         );
     }
-    let ffmpeg = std::process::Command::new("ffmpeg")
+    let ffmpeg = std::process::Command::new(crate::video::tool("ffmpeg"))
         .arg("-version")
-        .output();
+        .output()
+        .is_ok_and(|o| o.status.success());
     check(
-        ffmpeg.is_ok_and(|o| o.status.success()),
-        "ffmpeg on PATH".into(),
+        ffmpeg,
+        if ffmpeg {
+            "ffmpeg"
+        } else {
+            "ffmpeg: install it with `brew install ffmpeg`"
+        }
+        .into(),
     );
     // Only motion graphics need a browser, so a missing one is a note, not a failure.
     match (
