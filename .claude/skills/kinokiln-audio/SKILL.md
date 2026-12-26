@@ -8,7 +8,7 @@ description: Make voice-overs, character voices, music and transcripts locally w
 | Tool | Does | Time on this Mac |
 |---|---|---|
 | `speech_generate` | Speaks text: a preset voice, a designed voice, a cloned voice, or a character's voice | 10 s of speech in 2-4 s, plus ~12 s to load |
-| `music_generate` | Instrumentals, or songs with sung lyrics, 10-240 s, 48 kHz stereo | 30 s of music in 15-30 s, plus ~20 s to load; 16-18 GB |
+| `music_generate` | Instrumentals, or songs with sung lyrics, 10-240 s, 48 kHz stereo | 30 s of music in 17-20 s, plus ~12 s to load; 10.5 GB (13 GB for 4 minutes) |
 | `audio_transcribe` | Text and timings of the speech in any audio or video file | Under 1 s for a short clip |
 
 **You cannot hear audio.** The result's preview is a waveform image. It shows length,

@@ -119,7 +119,7 @@ what was made:
 | `birefnet` | background removal (CPU) | MIT | 1.0 GB | ~4 s per image, up to 15 GB RSS; unloads after 30 s idle |
 | `ltx-2-3` (4-bit, distilled) | text/image to video with sound | LTX-2 Community (free under US$10M revenue) | 28.6 GB | 5 s clip: ~135 s at 768x448, ~204 s at 640x768; 8 s talking clip at 640x768: ~6-7 min; ~10 GB peak (~11 GB for the longest talking clips), 0.3 GB held idle |
 | `qwen3-tts` (1.7B, 8-bit) | speech: 9 preset voices, designed voices, cloning | Apache-2.0 | 9.3 GB | 10 s of speech in 1.5-4.3 s (12 s first load), 4.9-5.5 GB peak, 3.5 GB held idle |
-| `ace-step-1-5` (turbo) | music: instrumentals and songs with lyrics | MIT | 10.1 GB | 30 s of music in 11-14 s (20-28 s first load), 27.5-28.5 GB peak, 19 GB held idle (unloads after 3 min) |
+| `ace-step-1-5` (turbo) | music: instrumentals and songs with lyrics | MIT | 10.1 GB | 30 s of music in 17-20 s (12 s first load), 10.5 GB peak (12.9 GB for 4 minutes), 3.7 GB held idle |
 | `musetalk` (1.5, fp16) | lip-sync existing video to new audio | MIT | 1.9 GB | ~10 frames/s (9 s of 640x768 in 27 s, 3.8 s of 1080x1296 in 13 s), 6.6 GB peak |
 | `whisper-turbo` (large-v3-turbo) | transcription with word timings | MIT | 1.6 GB | 5 s clip in 0.7 s, 2.5 GB peak |
 
@@ -147,8 +147,10 @@ for the rest of the Mac instead of filling a fixed budget:
   recent jobs used.
 - **Idle models hold only their weights.** Workers return cached GPU buffers to macOS
   after every job, and cap MLX's buffer cache at `mlx_cache_gb` while running.
-  ACE-Step no longer keeps a second, unused copy of its decoder on the GPU (19 GB idle
-  instead of 24.5 GB, 28 GB peak instead of 42 GB, and twice as fast for not swapping).
+- **Music goes through one part at a time.** ACE-Step's song planner, prompt encoders,
+  diffusion decoder and VAE are each loaded for their step and dropped after it, and the
+  decoder keeps the 16-bit weights it ships with. The music is the same: 10.5 GB peak
+  instead of 28 GB, 3.7 GB idle instead of 19 GB.
 - **Image models hold a part only while it is needed.** Z-Image Turbo and FLUX.2 klein
   (`low_memory = true` in their manifests) open the model for each job, drop the text
   encoder once the prompt is encoded and the transformer before the image is decoded, and

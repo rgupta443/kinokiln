@@ -6,10 +6,17 @@ transformers 4.x. On Apple Silicon the diffusion transformer runs on MLX and the
 language model (which plans structure, tempo and key before the audio is drawn) uses the
 MLX backend; the rest is PyTorch on the GPU (MPS).
 
-ACE-Step loads the whole PyTorch model and then builds the MLX decoder from it, leaving
-two copies of the decoder on the GPU. The PyTorch one (6.3 GB) is only its fallback for an
-MLX failure, so it is dropped after loading; if a generation ever fails without it, the
-model is reloaded with it and the job retried.
+ACE-Step on its own needs 27 GB: it widens the 16-bit weights to 32 bits, keeps two copies
+of the diffusion decoder (the PyTorch one only as a fallback for an MLX failure) and holds
+every part from start to end. Here each part is in memory only while it works:
+
+1. the language model writes the plan, and its weights go;
+2. the PyTorch encoders read the prompt and the plan, and go;
+3. the MLX decoder draws the music, and goes. It is read from disk only now and keeps the
+   weights at the 16 bits they ship with; the arithmetic stays 32-bit, because the inputs are;
+4. the VAE turns the result into sound a layer at a time.
+
+If a generation ever fails this way, it is retried the way ACE-Step does it.
 
 Weights: ``ACE-Step/Ace-Step1.5`` (turbo DiT, VAE, Qwen3 text embedder, 1.7B LM, about
 10 GB) in ``~/Kinokiln/models/acestep/checkpoints``.
@@ -17,12 +24,15 @@ Weights: ``ACE-Step/Ace-Step1.5`` (turbo DiT, VAE, Qwen3 text embedder, 1.7B LM,
 
 from __future__ import annotations
 
-import gc
+import contextlib
+import functools
+import json
 import os
 import shutil
 import time
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Callable, Iterator
 
 from kinokiln_worker import memory
 from kinokiln_worker.audio import fit_length, trim_trailing_silence
@@ -34,17 +44,129 @@ def _checkpoints() -> Path:
     return models_dir("acestep", "checkpoints")
 
 
-def _drop_torch_decoder(dit: Any) -> bool:
-    """Free the PyTorch decoder when the MLX one is doing the work. True if it was dropped."""
-    if not getattr(dit, "use_mlx_dit", False) or getattr(dit, "mlx_decoder", None) is None:
-        return False
-    model = getattr(dit, "model", None)
-    if getattr(model, "decoder", None) is None:
-        return False
-    model.decoder = None
-    gc.collect()
-    memory.release()
-    return True
+#: Latent frames (25 a second) the VAE decodes at once, 64 of them overlap on each side.
+VAE_CHUNK = 256
+
+
+def _read_mlx_decoder(model_dir: Path, config: Any) -> Any:
+    """The MLX decoder, read from the checkpoint a tensor at a time in the 16 bits it is stored
+    in. ACE-Step's converter names and lays out the tensors; on its own it takes the whole
+    PyTorch decoder and widens it to 32 bits."""
+    import mlx.core as mx
+    from acestep.models.mlx.dit_convert import convert_decoder_weights
+    from acestep.models.mlx.dit_model import MLXDiTDecoder
+    from safetensors import safe_open
+
+    prefix = "decoder."
+    weights = []
+    for file in sorted(model_dir.glob("*.safetensors")):
+        with safe_open(str(file), framework="pt") as tensors:
+            for name in tensors.keys():
+                if not name.startswith(prefix):
+                    continue
+                one = {name[len(prefix):]: tensors.get_tensor(name)}
+                stub = SimpleNamespace(decoder=SimpleNamespace(state_dict=lambda one=one: one))
+                for key, value in convert_decoder_weights(stub):
+                    value = value.astype(mx.bfloat16)
+                    mx.eval(value)
+                    weights.append((key, value))
+    decoder = MLXDiTDecoder.from_config(config)
+    decoder.load_weights(weights)
+    decoder.materialize_static_buffers()
+    return decoder
+
+
+@contextlib.contextmanager
+def _without_decoder(auto_model: Any) -> Iterator[None]:
+    """Have ``auto_model.from_pretrained`` load ACE-Step's model without its diffusion decoder,
+    which is two thirds of it. The encoders load exactly as they otherwise would."""
+    original = auto_model.from_pretrained
+
+    def from_pretrained(path: str, **kwargs: Any) -> Any:
+        model = original(path, num_hidden_layers=0, **kwargs)
+        model.decoder = None
+        stored = json.loads((Path(path) / "config.json").read_text())
+        model.config.num_hidden_layers = stored["num_hidden_layers"]
+        return model
+
+    auto_model.from_pretrained = from_pretrained
+    try:
+        yield
+    finally:
+        auto_model.from_pretrained = original
+
+
+def _decode_by_layer(vae: Any, latents: Any) -> Any:
+    """``vae.decode``, computing each layer before starting the next. Left to build the whole
+    graph, MLX keeps many of its (large) activations alive at once."""
+    import mlx.core as mx
+
+    def done(x: Any) -> Any:
+        mx.eval(x)
+        return x
+
+    decoder = vae.decoder
+    x = done(decoder.conv1(latents))
+    for block in decoder.block:
+        x = done(block.conv_t1(block.snake1(x)))
+        for unit in (block.res_unit1, block.res_unit2, block.res_unit3):
+            x = done(unit(x))
+    return done(decoder.conv2(decoder.snake1(x)))
+
+
+def _handler_class():
+    """ACE-Step's handler, with each part in memory only while it works. Imported lazily:
+    PyTorch loads only in the worker that needs it."""
+    import transformers
+    from acestep.handler import AceStepHandler
+
+    class Handler(AceStepHandler):
+        def __init__(self, before_generate: Callable[[], None]) -> None:
+            super().__init__()
+            self.mlx_vae_chunk_size = VAE_CHUNK
+            self.before_generate = before_generate
+
+        # ACE-Step calls this once the plan is written: the moment to swap the language model
+        # for this one. ``wraps`` keeps the signature, which it reads to choose arguments.
+        @functools.wraps(AceStepHandler.generate_music)
+        def generate_music(self, *args: Any, **kwargs: Any) -> Any:
+            self.before_generate()
+            return super().generate_music(*args, **kwargs)
+
+    class FrugalHandler(Handler):
+        def _load_main_model_from_checkpoint(self, *, model_checkpoint_path: str, **kwargs: Any) -> str:
+            self.model_dir = Path(model_checkpoint_path)
+            with _without_decoder(transformers.AutoModel):
+                return super()._load_main_model_from_checkpoint(
+                    model_checkpoint_path=model_checkpoint_path, **kwargs)
+
+        def _load_vae_model(self, *, device: str, **kwargs: Any) -> str:
+            # The MLX copy does the work and this one is only asked for its dtype. On the GPU it
+            # would keep the memory it shares with the encoders from going back to macOS.
+            path = super()._load_vae_model(device="cpu", **kwargs)
+            self.vae = self.vae.to(self._get_vae_dtype(device))
+            return path
+
+        def _init_mlx_dit(self, compile_model: bool = False) -> bool:
+            self.mlx_decoder = "read when the prompt is encoded"  # not None: use MLX
+            self.use_mlx_dit, self.mlx_dit_compiled = True, compile_model
+            return True
+
+        def _mlx_run_diffusion(self, *args: Any, **kwargs: Any) -> Any:
+            self.text_encoder = None
+            self.model.encoder = self.model.tokenizer = self.model.detokenizer = None
+            memory.release()
+            self.mlx_decoder = _read_mlx_decoder(self.model_dir, self.config)
+            try:
+                return super()._mlx_run_diffusion(*args, **kwargs)
+            finally:
+                self.mlx_decoder = None
+                memory.release()
+
+        def _resolve_mlx_decode_fn(self) -> Any:
+            return functools.partial(_decode_by_layer, self.mlx_vae)
+
+    return FrugalHandler, Handler
 
 
 class AceStepEngine(Engine):
@@ -54,36 +176,28 @@ class AceStepEngine(Engine):
         self.repo: str = cfg.get("repo", "ACE-Step/Ace-Step1.5")
         self.dit_model: str = cfg.get("dit", "acestep-v15-turbo")
         self.lm_model: str = cfg.get("lm", "acestep-5Hz-lm-1.7B")
-        self.dit = None
         self.llm = None
-        # True while the PyTorch copy of the decoder has been dropped.
-        self.trimmed = False
 
     def load(self, ctx: LoadContext) -> None:
         if is_complete(_checkpoints()):
-            self._open(ctx)
+            self._open_planner(ctx)
 
-    def _open(self, ctx: LoadContext | RunContext | None = None, keep_torch_decoder: bool = False) -> None:
+    def _open_planner(self, ctx: LoadContext | RunContext) -> None:
+        """Load the language model. Its tokenizer, which takes most of the time, is kept."""
+        if self.llm is not None:
+            if self.llm._mlx_model is None:
+                ctx.progress(0.01, 1.0, "loading the song planner")
+                ok, msg = self.llm._load_mlx_model(str(_checkpoints() / self.lm_model))
+                if not ok:
+                    raise RuntimeError(f"ACE-Step language model failed to load: {msg}")
+            return
         # Everything is local; ACE-Step must not try to fetch or "sync" from the network.
         os.environ["ACESTEP_CHECKPOINTS_DIR"] = str(_checkpoints())
         os.environ.setdefault("ACESTEP_LM_BACKEND", "mlx")
         os.environ["HF_HUB_OFFLINE"] = "1"
-        from acestep.handler import AceStepHandler
         from acestep.llm_inference import LLMHandler
 
-        if ctx is not None:
-            ctx.progress(0.1, 1.0, "loading the music model")
-        dit = AceStepHandler()
-        msg, ok = dit.initialize_service(
-            project_root=str(_checkpoints().parent),
-            config_path=self.dit_model,
-            device="mps",
-            use_mlx_dit=True,
-        )
-        if not ok:
-            raise RuntimeError(f"ACE-Step DiT failed to load: {msg}")
-        if ctx is not None:
-            ctx.progress(0.6, 1.0, "loading the song planner")
+        ctx.progress(0.01, 1.0, "loading the song planner")
         llm = LLMHandler()
         msg, ok = llm.initialize(
             checkpoint_dir=str(_checkpoints()),
@@ -93,27 +207,46 @@ class AceStepEngine(Engine):
         )
         if not ok:
             raise RuntimeError(f"ACE-Step language model failed to load: {msg}")
-        self.trimmed = not keep_torch_decoder and _drop_torch_decoder(dit)
-        self.dit, self.llm = dit, llm
+        self.llm = llm
 
-    def _reopen_with_torch_decoder(self, ctx: RunContext) -> None:
-        self.dit = self.llm = None
+    def _open_music_model(self, dit: Any, ctx: RunContext) -> None:
+        """Load the music model into ``dit``, in place of the language model."""
+        self.llm._mlx_model = None
         memory.release()
-        self._open(ctx, keep_torch_decoder=True)
+        ctx.progress(0.4, 1.0, "loading the music model")
+        msg, ok = dit.initialize_service(
+            project_root=str(_checkpoints().parent),
+            config_path=self.dit_model,
+            device="mps",
+            use_mlx_dit=True,
+        )
+        if not ok:
+            raise RuntimeError(f"ACE-Step DiT failed to load: {msg}")
+        memory.release()
+
+    def _generate(self, ctx: RunContext, gp: Any, cfg: Any, save_dir: Path, progress: Any,
+                  frugal: bool = True) -> Any:
+        import mlx.core as mx
+        from acestep.inference import generate_music
+
+        self._open_planner(ctx)
+        ctx.progress(0.02, 1.0, "planning the song")
+        mx.random.seed(gp.seed)  # the planner draws from MLX's global generator
+        handler = _handler_class()[0 if frugal else 1]
+        dit = handler(lambda: self._open_music_model(dit, ctx))
+        return generate_music(dit, self.llm, gp, cfg, save_dir=str(save_dir), progress=progress)
 
     def run(self, task: str, params: dict[str, Any], inputs: list[Input], ctx: RunContext) -> list[Output]:
         if task == "pull":
             expected = sum(float(w.get("size_gb", 0)) for w in self.manifest.get("weights", []))
             pull_repos(ctx, [(self.repo, _checkpoints(), None)], expected)
-            self._open(ctx)
+            self._open_planner(ctx)
             return []
         if task != "music":
             raise ValueError(f"{self.id} cannot do {task!r}")
-        if self.dit is None:
-            if not is_complete(_checkpoints()):
-                raise RuntimeError(f"{self.id} is not installed; run engines_pull first")
-            self._open(ctx)
-        from acestep.inference import GenerationConfig, GenerationParams, generate_music
+        if self.llm is None and not is_complete(_checkpoints()):
+            raise RuntimeError(f"{self.id} is not installed; run engines_pull first")
+        from acestep.inference import GenerationConfig, GenerationParams
 
         seed = int(params.get("seed", 0))
         wanted = float(params["duration_s"])
@@ -146,24 +279,18 @@ class AceStepEngine(Engine):
         save_dir = ctx.output_path("acestep")
         save_dir.mkdir(exist_ok=True)
         started = time.monotonic()
-        ctx.progress(0.02, 1.0, "planning the song")
-
-        def generate():
-            return generate_music(self.dit, self.llm, gp, cfg, save_dir=str(save_dir), progress=progress)
-
+        failure = None
         try:
-            result = generate()
+            result = self._generate(ctx, gp, cfg, save_dir, progress)
+            if not result.success or not result.audios:
+                failure = result.error or result.status_message
         except Exception as e:
-            if not self.trimmed or ctx.cancelled:
-                raise
-            result = None
-            ctx.log(f"generation failed without the PyTorch decoder ({type(e).__name__}: {e})")
+            failure = f"{type(e).__name__}: {e}"
         ctx.check_cancelled()  # ACE-Step may have caught the cancel and returned an error
-        if self.trimmed and (result is None or not result.success or not result.audios):
-            # The MLX decoder failed and its PyTorch fallback is gone: bring it back.
-            ctx.log("reloading ACE-Step with the PyTorch decoder and retrying")
-            self._reopen_with_torch_decoder(ctx)
-            result = generate()
+        if failure is not None:
+            ctx.log(f"generation failed ({failure}); retrying the way ACE-Step does it")
+            memory.release()
+            result = self._generate(ctx, gp, cfg, save_dir, progress, frugal=False)
             ctx.check_cancelled()
         if not result.success or not result.audios:
             raise RuntimeError(f"ACE-Step failed: {result.error or result.status_message}")

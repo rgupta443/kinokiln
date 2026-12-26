@@ -1,5 +1,5 @@
-"""ACE-Step engine housekeeping against stubs: dropping the duplicate PyTorch decoder and
-bringing it back if a generation fails without it. No weights or ACE-Step install needed."""
+"""ACE-Step engine housekeeping against stubs: loading each part only while it works, and
+retrying ACE-Step's own way if that fails. No weights or ACE-Step install needed."""
 
 import sys
 import threading
@@ -10,9 +10,8 @@ import numpy as np
 import pytest
 
 from kinokiln_worker.audio import write_pcm16
-from kinokiln_worker.base import RunContext
-from kinokiln_worker.engines import acestep_music
-from kinokiln_worker.engines.acestep_music import AceStepEngine, _drop_torch_decoder
+from kinokiln_worker.base import Cancelled, RunContext
+from kinokiln_worker.engines.acestep_music import AceStepEngine, _without_decoder
 
 
 class Channel:
@@ -26,31 +25,55 @@ class Channel:
         self.logs.append(message)
 
 
-def handler(mlx=True, decoder="torch decoder"):
-    return SimpleNamespace(use_mlx_dit=mlx, mlx_decoder="mlx decoder" if mlx else None,
-                           model=SimpleNamespace(decoder=decoder, encoder="encoder"))
+def test_the_model_loads_without_its_decoder_and_keeps_its_config(tmp_path):
+    (tmp_path / "config.json").write_text('{"num_hidden_layers": 24}')
+    asked = {}
+
+    class AutoModel:
+        @staticmethod
+        def from_pretrained(path, **kwargs):
+            asked.update(kwargs)
+            return SimpleNamespace(decoder="empty decoder", encoder="encoder",
+                                   config=SimpleNamespace(num_hidden_layers=kwargs["num_hidden_layers"]))
+
+    before = AutoModel.from_pretrained
+    with _without_decoder(AutoModel):
+        model = AutoModel.from_pretrained(str(tmp_path), dtype="float32")
+    assert asked == {"num_hidden_layers": 0, "dtype": "float32"}
+    assert model.decoder is None and model.encoder == "encoder"
+    assert model.config.num_hidden_layers == 24, "the MLX decoder is built from this config"
+    assert AutoModel.from_pretrained is before
+
+    with pytest.raises(OSError), _without_decoder(AutoModel):
+        raise OSError("no such checkpoint")
+    assert AutoModel.from_pretrained is before
 
 
-def test_the_pytorch_decoder_goes_only_when_mlx_has_its_own():
-    dit = handler()
-    assert _drop_torch_decoder(dit) is True
-    assert dit.model.decoder is None and dit.model.encoder == "encoder"
-    assert _drop_torch_decoder(dit) is False, "already dropped"
+def test_the_planner_goes_before_the_music_model_loads(engine):
+    llm = engine.eng.llm = SimpleNamespace(_mlx_model="weights", llm_tokenizer="tokenizer")
+    seen = []
 
-    # ACE-Step fell back to PyTorch for diffusion: its decoder is the only one.
-    dit = handler(mlx=False)
-    assert _drop_torch_decoder(dit) is False
-    assert dit.model.decoder == "torch decoder"
-    assert _drop_torch_decoder(SimpleNamespace(use_mlx_dit=True, mlx_decoder=object(), model=None)) is False
+    class Dit:
+        def initialize_service(self, **kwargs):
+            seen.append(llm._mlx_model)
+            return "ok", True
+
+    engine.eng._open_music_model(Dit(), engine.ctx)
+    assert seen == [None] and llm.llm_tokenizer == "tokenizer"
+
+    # The next song brings the weights back and leaves the rest alone.
+    llm._load_mlx_model = lambda path: (setattr(llm, "_mlx_model", path) or True, "ok")
+    engine.eng._open_planner(engine.ctx)
+    assert llm._mlx_model.endswith("acestep-5Hz-lm-1.7B") and engine.eng.llm is llm
 
 
 @pytest.fixture
 def engine(tmp_path, monkeypatch):
-    """An engine marked as loaded, with ACE-Step's generate_music replaced by a script."""
+    """An engine with its generation replaced by a script."""
     calls = []
 
-    def generate_music(dit, llm, gp, cfg, save_dir, progress):
-        calls.append(dit)
+    def generate(ctx, gp, cfg, save_dir, progress, frugal=True):
+        calls.append("frugal" if frugal else "as ACE-Step does")
         outcome = script.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
@@ -62,58 +85,50 @@ def engine(tmp_path, monkeypatch):
 
     script: list = []
     stub = types.ModuleType("acestep.inference")
-    stub.generate_music = generate_music
     stub.GenerationParams = lambda **kw: SimpleNamespace(**kw)
     stub.GenerationConfig = lambda **kw: SimpleNamespace(**kw)
     monkeypatch.setitem(sys.modules, "acestep", types.ModuleType("acestep"))
     monkeypatch.setitem(sys.modules, "acestep.inference", stub)
 
     eng = AceStepEngine({"id": "ace-step-1-5"})
-    eng.dit, eng.llm, eng.trimmed = "trimmed model", "lm", True
-    reopened = []
-
-    def reopen(ctx):
-        reopened.append(True)
-        eng.dit, eng.trimmed = "full model", False
-
-    monkeypatch.setattr(eng, "_reopen_with_torch_decoder", reopen)
+    eng.llm = "planner"
+    monkeypatch.setattr(eng, "_generate", generate)
+    cancel = threading.Event()
     channel = Channel()
-    ctx = RunContext("j1", tmp_path, channel, threading.Event())
+    ctx = RunContext("j1", tmp_path, channel, cancel)
     params = {"prompt": "marimba", "duration_s": 10.0, "seed": 4, "fit": "exact"}
-    return SimpleNamespace(eng=eng, ctx=ctx, params=params, script=script, calls=calls, reopened=reopened,
+    return SimpleNamespace(eng=eng, ctx=ctx, params=params, script=script, calls=calls, cancel=cancel,
                            channel=channel)
 
 
-def test_a_normal_generation_keeps_the_trimmed_model(engine):
+def test_a_normal_generation_runs_once(engine):
     engine.script.append(True)
     out = engine.eng.run("music", engine.params, [], engine.ctx)
     assert out[0].path.exists() and out[0].meta["bpm"] == 96
-    assert engine.calls == ["trimmed model"] and not engine.reopened
+    assert engine.calls == ["frugal"]
 
 
 @pytest.mark.parametrize("failure", [False, RuntimeError("'NoneType' object is not callable")])
-def test_a_failure_without_the_decoder_reloads_it_and_retries(engine, failure):
+def test_a_failure_is_retried_the_way_ace_step_does_it(engine, failure):
     engine.script.extend([failure, True])
     out = engine.eng.run("music", engine.params, [], engine.ctx)
     assert out[0].path.exists()
-    assert engine.calls == ["trimmed model", "full model"] and engine.reopened == [True]
+    assert engine.calls == ["frugal", "as ACE-Step does"]
     assert any("retrying" in m for m in engine.channel.logs)
 
 
-def test_with_the_full_model_a_failure_is_reported_not_retried(engine):
-    engine.eng.trimmed = False
-    engine.script.append(False)
+def test_a_second_failure_is_reported(engine):
+    engine.script.extend([False, False])
     with pytest.raises(RuntimeError, match="ACE-Step failed: mlx diffusion failed"):
         engine.eng.run("music", engine.params, [], engine.ctx)
-    assert len(engine.calls) == 1 and not engine.reopened
-
-    engine.script.append(ValueError("bad lyrics"))
+    engine.script.extend([False, ValueError("bad lyrics")])
     with pytest.raises(ValueError, match="bad lyrics"):
         engine.eng.run("music", engine.params, [], engine.ctx)
 
 
-def test_release_is_what_frees_the_dropped_decoder(monkeypatch):
-    released = []
-    monkeypatch.setattr(acestep_music.memory, "release", lambda: released.append(True))
-    assert _drop_torch_decoder(handler()) is True
-    assert released == [True]
+def test_a_cancelled_generation_is_not_retried(engine):
+    engine.cancel.set()
+    engine.script.append(Cancelled("cancelled"))
+    with pytest.raises(Cancelled):
+        engine.eng.run("music", engine.params, [], engine.ctx)
+    assert engine.calls == ["frugal"]
