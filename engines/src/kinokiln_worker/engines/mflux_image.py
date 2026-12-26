@@ -28,6 +28,7 @@ from typing import Any
 
 from kinokiln_worker import memory
 from kinokiln_worker.base import Engine, Input, LoadContext, Output, RunContext
+from kinokiln_worker.download import drop_original_weights
 
 
 def kinokiln_home() -> Path:
@@ -191,6 +192,8 @@ class MfluxEngine(Engine):
         # Reload from the saved copy so the in-memory model is exactly what later loads get.
         del model
         _free_mlx()
+        for repo in repos:
+            drop_original_weights(repo)
         if not self.low_memory:
             ctx.progress(99, 100, "loading saved model")
             self._attach(self._construct(from_saved=True))

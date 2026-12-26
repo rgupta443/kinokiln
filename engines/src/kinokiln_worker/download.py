@@ -12,12 +12,16 @@ from typing import Iterable
 from kinokiln_worker.base import RunContext
 
 
+# By default the downloader holds up to 8 GB in memory before writing it out. It reads these
+# when it is first imported, so they are set as soon as an engine imports this module.
 XET_BUFFERS = {
     "HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_SIZE": str(512 * 1024**2),
     "HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_PERFILE_SIZE": str(128 * 1024**2),
     "HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_LIMIT": str(1024**3),
     "HF_XET_DISABLE_MEMORY_DERIVED_DOWNLOAD_BUFFERS": "1",
 }
+for _name, _value in XET_BUFFERS.items():
+    os.environ.setdefault(_name, _value)
 
 
 def models_dir(*parts: str) -> Path:
@@ -46,10 +50,6 @@ def pull_repos(
 ) -> None:
     """Download each ``(repo, folder, allow_patterns)`` not yet complete, then mark it
     complete. Progress is the bytes on disk against ``expected_gb``."""
-    # Read when the downloader is first imported. By default it holds up to 8 GB of a download
-    # in memory before writing it out.
-    for name, value in XET_BUFFERS.items():
-        os.environ.setdefault(name, value)
     from huggingface_hub import snapshot_download
 
     targets = list(targets)
@@ -77,3 +77,26 @@ def pull_repos(
     finally:
         stop.set()
         watcher.join(timeout=3)
+
+
+def drop_original_weights(repo: str) -> int:
+    """Delete the downloaded weight files of ``repo`` from the Hugging Face cache, once a
+    converted copy is saved, and return the bytes freed. The small files (tokenizer,
+    configuration) stay: engines may still read them there."""
+    hub = Path(os.environ.get("HF_HOME", models_dir("hf"))) / "hub"
+    folder = hub / f"models--{repo.replace('/', '--')}"
+    freed = 0
+    for link in list(folder.glob("snapshots/**/*.safetensors")):
+        blob = link.resolve()
+        # snapshots/x/file -> <repo>/blobs/<hash>, which newer versions of huggingface_hub
+        # link on to <hub>/blobs/<hash>, shared by every repo with the same file.
+        step = link
+        while step.is_symlink():
+            target = step.parent / os.readlink(step)
+            step.unlink()
+            step = Path(os.path.normpath(target))
+        shared = any(other.resolve() == blob for other in hub.glob(f"models--*/blobs/{blob.name}"))
+        if blob.exists() and hub.resolve() in blob.parents and not (shared and blob.parent.parent == hub.resolve()):
+            freed += blob.stat().st_size
+            blob.unlink()
+    return freed
