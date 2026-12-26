@@ -106,7 +106,8 @@ fn init_tracing(cmd: &Cmd) {
         Cmd::Serve => "info,worker=debug",
         _ => "warn",
     };
-    let filter = EnvFilter::try_from_env("KINOKILN_LOG").unwrap_or_else(|_| EnvFilter::new(default));
+    let filter =
+        EnvFilter::try_from_env("KINOKILN_LOG").unwrap_or_else(|_| EnvFilter::new(default));
     // stdout is the MCP wire in `kinokiln mcp`: logs must only ever go to stderr.
     tracing_subscriber::fmt()
         .with_env_filter(filter)

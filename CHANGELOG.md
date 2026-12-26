@@ -34,7 +34,7 @@ What was added, and when. Nothing has been released yet: the first release will 
 
 ### 10 December 2026
 - The studio page rebuilt: navigation, selection, tags, search and a Trash that can be emptied.
-- The Kinokiln logo.
+- A logo.
 - Fixed: FLUX.2 klein could not make an image without a reference image.
 
 ### 9 December 2026

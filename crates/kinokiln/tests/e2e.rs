@@ -7,15 +7,15 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rmcp::ServiceExt;
-use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
-use serde_json::{Value, json};
 use kinokiln::client::DaemonClient;
 use kinokiln::config::Config;
 use kinokiln::daemon::{self, DaemonHandle};
 use kinokiln::mcp::KinokilnMcp;
 use kinokiln::paths::{Paths, repo_root};
 use kinokiln::sysmem::{self, Pressure, SystemMemory};
+use rmcp::ServiceExt;
+use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
+use serde_json::{Value, json};
 
 struct Env {
     _home: tempfile::TempDir,
