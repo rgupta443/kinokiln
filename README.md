@@ -176,8 +176,9 @@ Closing the lid still puts the Mac to sleep; the job continues when it wakes.
 ## Install
 
 Eight steps. Run them in Terminal, in order; each says what you should see before you go on.
-The program takes a few minutes. The models are the long part: about 98 GB for the whole suggested
-set, which took 42 minutes on the Mac Kinokiln is developed on.
+The program takes a few minutes. The models are the long part: about 98 GB to download for the whole
+suggested set, which took 40 to 55 minutes on the Mac Kinokiln is developed on. They take
+64 GB once installed, because some are saved in a smaller form.
 
 You need a Mac with Apple Silicon (M1 or later), macOS 14 or later, and 110 GB of free disk
 space for the whole suggested set. What to expect from its memory:
@@ -237,16 +238,20 @@ background, to render motion graphics.
 
 ### Step 5. Kinokiln
 
+This installs the ready-made program. To build it yourself instead, follow
+[Build from source](#build-from-source), then come back to step 6.
+
 ```bash
 curl -fsSL https://github.com/rgupta443/kinokiln/releases/latest/download/install.sh | bash
 ```
 
-This downloads the program into `~/Kinokiln/app`, creates its Python environment and connects
-Claude Code. You should see `Claude Code skills linked` and `Claude Code connected`.
+This downloads the program into `~/Kinokiln/app`, creates its Python environment and the
+`kinokiln` command, and connects Claude Code. You should see `Command ready` (or `Command linked`
+with a line to run), `Claude Code skills linked` and `Claude Code connected`.
 
 ### Step 6. The models
 
-The installer then lists every model with its size, marks the ones suggested for your Mac's
+Setup then lists every model with its size, marks the ones suggested for your Mac's
 memory, and asks:
 
 ```
@@ -258,7 +263,8 @@ Download the suggested ones now? [yes / no / names from the list]
 - `no`, or just Return, downloads nothing. Run `kinokiln setup` later to be asked again.
 
 Watch the progress at <http://127.0.0.1:7788/>. That page is the studio, where your films,
-images and sounds appear; it runs on your Mac only. When you see `Kinokiln is installed`, go on.
+images and sounds appear; it runs on your Mac only. When you see `Kinokiln is installed`,
+go on. (From source, that line does not appear: go on when setup ends and the prompt is back.)
 
 ### Step 7. Check it
 
@@ -266,8 +272,9 @@ images and sounds appear; it runs on your Mac only. When you see `Kinokiln is in
 kinokiln doctor
 ```
 
-The checks should start with `ok`, and each model you chose should say `installed`. A `note` is
-information, not a problem. If the command is not found, run this and open a new Terminal window:
+The checks should start with `ok`, and each model you chose should say `installed`. Models you
+did not choose say `missing`; that and a `note` are information, not problems. If the command is
+not found, run this and open a new Terminal window:
 
 ```bash
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
@@ -320,21 +327,45 @@ To update, run the command of step 5 again; your films and models stay. To remov
 bash ~/Kinokiln/app/install.sh --uninstall
 ```
 
+If you built from source, see [Build from source](#build-from-source) for both.
+
 That leaves your films, projects and models in `~/Kinokiln`. Delete that folder to remove them too.
 
 ## Build from source
 
-Requires Rust, [uv](https://docs.astral.sh/uv/) and ffmpeg.
+Do steps 1 to 4 of the [install](#install) first. You also need [Rust](https://rustup.rs) 1.89 or
+later (`rustc --version` shows yours). Then, in place of step 5:
 
 ```bash
+git clone https://github.com/rgupta443/kinokiln.git
+cd kinokiln
 cargo build --release
-target/release/kinokiln setup      # creates the Python environment, offers the models
-target/release/kinokiln doctor
-target/release/kinokiln smoke      # generates a test image and prints the gallery URL
+target/release/kinokiln setup --claude   # Python environment, `kinokiln` command, Claude Code, models
 ```
 
-Open this folder in Claude Code and approve the `kinokiln` MCP server when asked. The daemon
-starts on the first tool call.
+Setup asks which models to download, as in step 6. Go on from there. `kinokiln smoke` makes a test
+image without any model, to check the program alone.
+
+Keep the folder: the program runs from it. If `kinokiln` is not found, run the line that setup
+printed, or use `target/release/kinokiln` from this folder.
+
+To update, or after changing the code:
+
+```bash
+git pull
+cargo build --release
+target/release/kinokiln setup --claude
+```
+
+To remove the program:
+
+```bash
+kinokiln stop
+claude mcp remove --scope user kinokiln
+rm ~/.claude/skills/kinokiln-* ~/.local/bin/kinokiln
+```
+
+Then delete the source folder. Your films, projects and models stay in `~/Kinokiln`.
 
 `scripts/package.sh` builds the archive that `install.sh` downloads. A release carries that
 archive, its `.sha256` and `install.sh`.

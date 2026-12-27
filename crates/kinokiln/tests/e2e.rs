@@ -2288,3 +2288,37 @@ async fn drafts_end_to_end() {
             .is_ok()
     );
 }
+
+/// The real program in the background: a hangup must not end it, a termination must end it
+/// cleanly.
+#[tokio::test]
+async fn a_background_daemon_survives_a_hangup() {
+    let home = tempfile::tempdir().unwrap();
+    // Port 0: any free one.
+    std::fs::write(home.path().join("config.toml"), "port = 0\n").unwrap();
+    let mut daemon = std::process::Command::new(env!("CARGO_BIN_EXE_kinokiln"))
+        .arg("serve")
+        .env("KINOKILN_HOME", home.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let running = home.path().join("run/daemon.json");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !running.exists() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let started = running.exists();
+    let pid = daemon.id() as libc::pid_t;
+    // SAFETY: signals to our own child, which has not been reaped.
+    unsafe { libc::kill(pid, libc::SIGHUP) };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let survived = daemon.try_wait().unwrap().is_none();
+    unsafe { libc::kill(pid, libc::SIGTERM) };
+    let status = daemon.wait().unwrap();
+    assert!(started, "the daemon did not start");
+    assert!(survived, "the hangup ended it");
+    assert!(status.success());
+    assert!(!running.exists(), "it cleaned up after itself");
+}

@@ -45,7 +45,8 @@ enum Cmd {
         /// separated by commas.
         #[arg(long)]
         models: Option<String>,
-        /// Also make Kinokiln available in every Claude Code session on this Mac.
+        /// Also add the `kinokiln` command and make Kinokiln available in every Claude Code
+        /// session on this Mac.
         #[arg(long)]
         claude: bool,
     },

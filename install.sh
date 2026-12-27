@@ -72,14 +72,9 @@ install() {
   if [ -x "$APP/bin/kinokiln" ]; then
     "$APP/bin/kinokiln" stop || die "Kinokiln is busy. Wait for its jobs to finish, then run this again."
   fi
-  mkdir -p "$APP" "$(dirname "$LINK")"
+  mkdir -p "$APP"
   # Keeps the Python environments of an earlier version: setup updates them.
   rsync -a --delete --exclude .venv "$new/" "$APP/"
-  if [ -e "$LINK" ] && [ ! -L "$LINK" ]; then
-    say "note: $LINK is another program; run Kinokiln as $APP/bin/kinokiln"
-  else
-    ln -sfn "$APP/bin/kinokiln" "$LINK"
-  fi
 
   say "Setting up Python"
   # The questions need the keyboard, which is not standard input in `curl ... | bash`.
@@ -87,10 +82,6 @@ install() {
   "$APP/bin/kinokiln" setup --claude "$@" <&3
   say ""
   say "Kinokiln is installed. Start a new Claude Code session and ask for an image or a film."
-  case ":$PATH:" in
-    *":$(dirname "$LINK"):"*) ;;
-    *) say "To use the kinokiln command yourself, add ~/.local/bin to your PATH." ;;
-  esac
 }
 
 if [ "${1:-}" = --uninstall ]; then uninstall; else install "$@"; fi
