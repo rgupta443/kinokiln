@@ -185,19 +185,35 @@ fn free_gb(dir: &Path) -> Option<f64> {
         .then(|| st.f_bavail as f64 * st.f_frsize as f64 / 1e9)
 }
 
-/// Make Kinokiln available in every Claude Code session: the MCP server, and the skills as
-/// links into this installation.
+/// Make Kinokiln available everywhere on this Mac: the `kinokiln` command, and in every Claude
+/// Code session the MCP server and the skills (as links into this installation).
 pub async fn connect_claude(paths: &Paths) -> anyhow::Result<()> {
     let home = std::env::var_os("HOME").context("HOME is not set")?;
+    let home = PathBuf::from(home);
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let command = home.join(".local/bin/kinokiln");
+    if !link_command(&exe, &command)? {
+        println!(
+            "note {} is another program; run Kinokiln as {}",
+            command.display(),
+            exe.display()
+        );
+    } else if on_path(&home.join(".local/bin")) {
+        println!("Command ready: kinokiln");
+    } else {
+        println!(
+            "Command linked: {}\nnote ~/.local/bin is not on your PATH. Run this, then open a new Terminal window:\n  echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> ~/.zprofile",
+            command.display()
+        );
+    }
     let (linked, kept) = link_skills(
         &paths.repo.join(".claude/skills"),
-        &PathBuf::from(home).join(".claude/skills"),
+        &home.join(".claude/skills"),
     )?;
     println!("Claude Code skills linked: {linked}");
     for name in kept {
         println!("note ~/.claude/skills/{name} is not Kinokiln's; left as it is");
     }
-    let exe = std::env::current_exe()?.canonicalize()?;
     let claude = |args: Vec<std::ffi::OsString>| {
         let mut c = tokio::process::Command::new(tool("claude"));
         c.args(args).stdin(std::process::Stdio::null());
@@ -225,6 +241,25 @@ pub async fn connect_claude(paths: &Paths) -> anyhow::Result<()> {
     }
     println!("Claude Code connected: the kinokiln tools load in new sessions");
     Ok(())
+}
+
+/// Link the `kinokiln` command to this program. An older link is replaced; a file that is not a
+/// link is someone else's, stays, and gives `false`.
+fn link_command(exe: &Path, link: &Path) -> anyhow::Result<bool> {
+    match std::fs::symlink_metadata(link) {
+        Ok(m) if m.is_symlink() => std::fs::remove_file(link)?,
+        Ok(_) => return Ok(false),
+        Err(_) => {}
+    }
+    if let Some(dir) = link.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::os::unix::fs::symlink(exe, link).with_context(|| format!("linking {}", link.display()))?;
+    Ok(true)
+}
+
+fn on_path(dir: &Path) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d == dir))
 }
 
 /// Link every skill in `from` into `to`. Links are Kinokiln's to replace; anything else with the
@@ -318,6 +353,22 @@ mod tests {
             parse_choice("fake", &s, &reg).is_err(),
             "test engines are not offered"
         );
+    }
+
+    #[test]
+    fn the_command_is_linked_unless_the_name_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join(".local/bin/kinokiln");
+        assert!(link_command(Path::new("/old/kinokiln"), &link).unwrap());
+        assert!(link_command(Path::new("/new/kinokiln"), &link).unwrap());
+        assert_eq!(
+            std::fs::read_link(&link).unwrap(),
+            Path::new("/new/kinokiln")
+        );
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(&link, "mine").unwrap();
+        assert!(!link_command(Path::new("/new/kinokiln"), &link).unwrap());
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "mine");
     }
 
     #[test]

@@ -327,14 +327,19 @@ That leaves your films, projects and models in `~/Kinokiln`. Delete that folder 
 Requires Rust, [uv](https://docs.astral.sh/uv/) and ffmpeg.
 
 ```bash
+git clone https://github.com/rgupta443/kinokiln.git
+cd kinokiln
 cargo build --release
-target/release/kinokiln setup      # creates the Python environment, offers the models
-target/release/kinokiln doctor
-target/release/kinokiln smoke      # generates a test image and prints the gallery URL
+target/release/kinokiln setup --claude   # Python environment, `kinokiln` command, Claude Code, models
+kinokiln doctor
+kinokiln smoke                           # generates a test image and prints the gallery URL
 ```
 
-Open this folder in Claude Code and approve the `kinokiln` MCP server when asked. The daemon
-starts on the first tool call.
+This replaces step 5 of the install; steps 6 to 8 are the same. Keep the folder: the program runs
+from it. After changing the code, run `cargo build --release` again.
+
+If `kinokiln` is not found, setup has printed the line that adds it to your PATH. The full path,
+`target/release/kinokiln`, always works from this folder.
 
 `scripts/package.sh` builds the archive that `install.sh` downloads. A release carries that
 archive, its `.sha256` and `install.sh`.
