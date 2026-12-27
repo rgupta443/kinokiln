@@ -1,5 +1,5 @@
 id = "qwen3-tts"
-name = "Qwen3-TTS 1.7B (8-bit): preset, designed and cloned voices"
+name = "Qwen3-TTS 1.7B voices (8-bit)"
 family = "qwen3-tts"
 modality = "audio"
 tasks = ["tts"]
