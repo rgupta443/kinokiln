@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::client::DaemonClient;
 use crate::config::Config;
-use crate::engines::Registry;
+use crate::engines::{EngineSpec, Registry};
 use crate::paths::Paths;
 
 #[derive(Parser)]
@@ -258,20 +258,7 @@ async fn doctor(paths: &Paths) -> anyhow::Result<()> {
                 !reg.all().is_empty(),
                 format!("{} engine manifests", reg.all().len()),
             );
-            for s in reg.all().iter().filter(|s| !s.hidden) {
-                let installed = reg.is_installed(s, paths);
-                println!(
-                    "       {:<22} {:<9} {:<28} {}",
-                    s.id,
-                    if installed { "installed" } else { "missing" },
-                    s.license,
-                    if s.commercial_ok {
-                        ""
-                    } else {
-                        "(non-commercial)"
-                    }
-                );
-            }
+            print_models(&reg, paths, &cfg);
         }
         Err(e) => check(false, format!("engine manifests: {e:#}")),
     }
@@ -332,6 +319,48 @@ async fn doctor(paths: &Paths) -> anyhow::Result<()> {
         bail!("{problems} problem(s) found");
     }
     Ok(())
+}
+
+/// The installed models, then the ones that could be added. A model that is not installed is a
+/// choice, not a problem, so it says what it would add and how to get it.
+fn print_models(reg: &Registry, paths: &Paths, cfg: &Config) {
+    let total_gb = crate::sysmem::Probe::system(&crate::sysmem::Os).map_or(0.0, |m| m.total_gb);
+    let suggested = crate::setup::suggest(reg, total_gb, cfg);
+    let (installed, others): (Vec<_>, Vec<_>) = reg
+        .all()
+        .iter()
+        .filter(|s| !s.hidden)
+        .partition(|s| reg.is_installed(s, paths));
+    let (first, optional): (Vec<_>, Vec<_>) = others
+        .into_iter()
+        .partition(|s| suggested.iter().any(|o| o.id == s.id));
+    let licence = |s: &EngineSpec| match s.commercial_ok {
+        true => s.license.clone(),
+        false => format!("{} (non-commercial)", s.license),
+    };
+    println!("\nModels installed: {}", installed.len());
+    for s in installed {
+        println!("  {:<16} {:<34} {}", s.id, s.name, licence(s));
+    }
+    for (title, models) in [
+        ("Suggested for this Mac, not installed yet", first),
+        ("Optional, not installed", optional),
+    ] {
+        if models.is_empty() {
+            continue;
+        }
+        println!("\n{title} (add one with `kinokiln pull <name>`):");
+        for s in models {
+            println!(
+                "  {:<16} {:<34} {:>5.1} GB  {}",
+                s.id,
+                s.name,
+                s.download_gb(),
+                licence(s)
+            );
+        }
+    }
+    println!();
 }
 
 async fn pull(paths: &Paths, engine: &str) -> anyhow::Result<()> {

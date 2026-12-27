@@ -272,9 +272,9 @@ go on. (From source, that line does not appear: go on when setup ends and the pr
 kinokiln doctor
 ```
 
-The checks should start with `ok`, and each model you chose should say `installed`. Models you
-did not choose say `missing`; that and a `note` are information, not problems. If the command is
-not found, run this and open a new Terminal window:
+The checks should start with `ok`, and the models you chose should be under `Models installed`.
+Those under `Optional, not installed` are extras you can add later. A `note` is information, not
+a problem. If the command is not found, run this and open a new Terminal window:
 
 ```bash
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile

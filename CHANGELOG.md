@@ -7,6 +7,7 @@ What was added, and when. Nothing has been released yet: the first release will 
 ### 27 December 2026
 - Kinokiln is licensed under Apache-2.0.
 - The README has every install step, with what each one should show.
+- `kinokiln doctor` lists optional models apart from the installed ones, no longer as `missing`.
 - Fixed: building from source did not create the `kinokiln` command. `kinokiln setup --claude`
   now does, and the README has the full steps.
 - Fixed: a hangup signal ended the studio with nothing in its log. In the background it now keeps
