@@ -6,7 +6,7 @@ What was added, and when. Nothing has been released yet: the first release will 
 
 ### 27 December 2026
 - Kinokiln is licensed under Apache-2.0.
-- The README lists what a Mac needs first, with the commands to install it.
+- The README has every install step, with what each one should show.
 - The studio page says so while models are downloading.
 - Fixed: the full-size originals of Z-Image Turbo and FLUX.2 klein stayed on disk after their
   smaller copies were saved, about 48 GB.

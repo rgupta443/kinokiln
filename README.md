@@ -175,49 +175,12 @@ Closing the lid still puts the Mac to sleep; the job continues when it wakes.
 
 ## Install
 
-### 1. What you need first
+Eight steps. Run them in Terminal, in order; each says what you should see before you go on.
+The program takes a few minutes. The models are the long part: about 98 GB for the whole suggested
+set, which took 42 minutes on the Mac Kinokiln is developed on.
 
-- A Mac with Apple Silicon (M1 or later) and macOS 14 or later
-- [Claude Code](https://claude.com/claude-code)
-- Apple's command line tools, [Homebrew](https://brew.sh), [uv](https://docs.astral.sh/uv/)
-  and [ffmpeg](https://ffmpeg.org)
-- Free disk space: about 5 GB for the program, and up to 100 GB for the suggested models
-
-Run the lines for whatever you do not have yet:
-
-```bash
-# Apple's command line tools
-xcode-select --install
-
-# Homebrew (follow the "Next steps" it prints at the end)
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-
-# uv and ffmpeg
-brew install uv ffmpeg
-```
-
-Check them; each should print a version:
-
-```bash
-brew --version && uv --version && ffmpeg -version | head -1
-```
-
-### 2. Install Kinokiln
-
-```bash
-curl -fsSL https://github.com/rgupta443/kinokiln/releases/latest/download/install.sh | bash
-```
-
-It puts the program in `~/Kinokiln/app`, creates its Python environment, connects Claude Code
-(the MCP server and the skills, in every session), then lists the models this Mac has the
-memory for and asks before downloading any. The whole suggested set is about 100 GB. Run the
-same command again to update; `install.sh --uninstall` removes the program and leaves your
-films and models.
-
-While models download, open <http://127.0.0.1:7788/> to watch the progress. That page is the
-studio: your films, images and sounds appear there as they are made. It runs on your Mac only.
-
-More models later: `kinokiln pull <engine>`, or ask Claude.
+You need a Mac with Apple Silicon (M1 or later), macOS 14 or later, and 110 GB of free disk
+space for the whole suggested set. What to expect from its memory:
 
 | Memory | What to expect |
 |---|---|
@@ -225,6 +188,139 @@ More models later: `kinokiln pull <engine>`, or ask Claude.
 | 24 GB | Every model should fit; not tested yet |
 | 16 GB | Images and video should run with other apps closed; upscaling needs more. Not tested yet |
 | 8 GB | Speech and transcription only |
+
+### Step 1. Apple's command line tools
+
+```bash
+xcode-select --install
+```
+
+A window opens; choose Install and wait for it to finish. If it says the tools are already
+installed, go on.
+
+### Step 2. Homebrew
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+
+At the end it prints "Next steps" with commands to copy and run. Do that, then check:
+
+```bash
+brew --version
+```
+
+You should see `Homebrew` and a version number.
+
+### Step 3. uv and ffmpeg
+
+uv manages Python for Kinokiln; ffmpeg reads and writes video and sound.
+
+```bash
+brew install uv ffmpeg
+uv --version
+ffmpeg -version | head -1
+```
+
+You should see a version of each.
+
+### Step 4. Claude Code
+
+Install [Claude Code](https://claude.com/claude-code) and sign in, then check:
+
+```bash
+claude --version
+```
+
+[Google Chrome](https://www.google.com/chrome/) is optional: Kinokiln uses it, in the
+background, to render motion graphics.
+
+### Step 5. Kinokiln
+
+```bash
+curl -fsSL https://github.com/rgupta443/kinokiln/releases/latest/download/install.sh | bash
+```
+
+This downloads the program into `~/Kinokiln/app`, creates its Python environment and connects
+Claude Code. You should see `Claude Code skills linked` and `Claude Code connected`.
+
+### Step 6. The models
+
+The installer then lists every model with its size, marks the ones suggested for your Mac's
+memory, and asks:
+
+```
+Download the suggested ones now? [yes / no / names from the list]
+```
+
+- `yes` downloads the suggested set.
+- Names, such as `z-image-turbo qwen3-tts`, download only those.
+- `no`, or just Return, downloads nothing. Run `kinokiln setup` later to be asked again.
+
+Watch the progress at <http://127.0.0.1:7788/>. That page is the studio, where your films,
+images and sounds appear; it runs on your Mac only. When you see `Kinokiln is installed`, go on.
+
+### Step 7. Check it
+
+```bash
+kinokiln doctor
+```
+
+The checks should start with `ok`, and each model you chose should say `installed`. A `note` is
+information, not a problem. If the command is not found, run this and open a new Terminal window:
+
+```bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
+```
+
+### Step 8. Make something
+
+Start a **new** Claude Code session (one that was already open does not have the tools):
+
+```bash
+claude
+```
+
+Ask for a picture first:
+
+> Use Kinokiln to make a picture of a red fox in the snow.
+
+It should appear in the studio in about a minute. Then try a clip:
+
+> Animate that picture: the fox turns its head and snow starts to fall.
+
+### More models
+
+These are not in the suggested set. Install one with `kinokiln pull <name>`, or ask Claude.
+
+| Name | What it adds | Size |
+|---|---|---|
+| `musetalk` | Dubbing: new words for someone already filmed | 1.9 GB |
+| `birefnet` | Background removal | 1 GB |
+| `seedvr2-3b` | Upscaling | 7.3 GB |
+| `ltx-2-5` | A newer video model | 28.7 GB |
+
+`ltx-2-5` needs a free [Hugging Face](https://huggingface.co) account:
+
+1. Sign in, open <https://huggingface.co/dgrauet/ltx-2.5-mlx-q4> and accept its terms.
+2. Create a token with read access at <https://huggingface.co/settings/tokens>.
+3. Save it on your Mac, then install the model:
+
+   ```bash
+   uvx --from huggingface_hub hf auth login
+   kinokiln stop
+   kinokiln pull ltx-2-5
+   ```
+
+### Update or remove
+
+To update, run the command of step 5 again; your films and models stay. To remove the program:
+
+```bash
+bash ~/Kinokiln/app/install.sh --uninstall
+```
+
+That leaves your films, projects and models in `~/Kinokiln`. Delete that folder to remove them too.
 
 ## Build from source
 
