@@ -258,7 +258,9 @@ memory, and asks:
 Download the suggested ones now? [yes / no / names from the list]
 ```
 
-- `yes` downloads the suggested set.
+- `yes` downloads the suggested set: pictures and edits, video, voices, music and transcription.
+  It leaves out four optional models, for dubbing, background removal, upscaling and a newer video
+  model. You can add those at any time: see [More models](#more-models).
 - Names, such as `z-image-turbo qwen3-tts`, download only those.
 - `no`, or just Return, downloads nothing. Run `kinokiln setup` later to be asked again.
 
@@ -273,8 +275,9 @@ kinokiln doctor
 ```
 
 The checks should start with `ok`, and the models you chose should be under `Models installed`.
-Those under `Optional, not installed` are extras you can add later. A `note` is information, not
-a problem. If the command is not found, run this and open a new Terminal window:
+Those under `Optional, not installed` are extras you can add later (see
+[More models](#more-models)). A `note` is information, not a problem. If the command is not found,
+run this and open a new Terminal window:
 
 ```bash
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
@@ -298,7 +301,12 @@ It should appear in the studio in about a minute. Then try a clip:
 
 ### More models
 
-These are not in the suggested set. Install one with `kinokiln pull <name>`, or ask Claude.
+These are optional and not in the suggested set, so `kinokiln doctor` lists them as not installed
+until you add them. Install one with its name, or ask Claude to:
+
+```bash
+kinokiln pull musetalk
+```
 
 | Name | What it adds | Size |
 |---|---|---|
