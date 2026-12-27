@@ -33,7 +33,7 @@ interface through the `kinokiln` MCP server.
   are added with `video_assemble`. See the `kinokiln-motion` skill.
 - A finished film of about a minute (script, stills, 15 generated clips, titles, voice, music)
   in 30-40 minutes of machine time: see the `kinokiln-minute` skill.
-- Generation is queued and runs one job at a time. Calls wait up to `wait_s` (default 60 s);
+- Generation is queued and runs one job at a time. Calls wait up to `wait_s` (default 50 s);
   if a job is still running, call `jobs_wait` with the returned ids instead of resubmitting.
 - Pass files as asset ids (`a_...`) or absolute paths; paths are imported automatically.
 - Check `commercial_ok` on results before suggesting them for commercial use.

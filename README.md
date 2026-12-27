@@ -5,7 +5,8 @@
 A local generative media studio for Apple Silicon, driven by Claude Code. You ask Claude
 for images, video clips, voice-overs and music, and finished edits made from them; Kinokiln
 runs the models on your Mac's GPU and keeps everything in a searchable library with a live
-gallery.
+gallery. It is a standard MCP server, so [other AI agents](#other-ai-agents) on the same Mac, such
+as Codex, Cursor or LM Studio, can use it too.
 
 ```
 Claude Code ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln serve (daemon) ──NDJSON──▶ Python model workers (MLX)
@@ -227,6 +228,9 @@ You should see a version of each.
 
 ### Step 4. Claude Code
 
+To use only another agent, skip this step; setup then notes that Claude Code was not found, which
+is fine. Connect yours after step 7, as in [Other AI agents](#other-ai-agents).
+
 Install [Claude Code](https://claude.com/claude-code) and sign in, then check:
 
 ```bash
@@ -338,6 +342,75 @@ bash ~/Kinokiln/app/install.sh --uninstall
 If you built from source, see [Build from source](#build-from-source) for both.
 
 That leaves your films, projects and models in `~/Kinokiln`. Delete that folder to remove them too.
+
+## Other AI agents
+
+Finish steps 1 to 7 first. Every agent below starts the same program, `kinokiln mcp`, and shares
+the same models, films and studio page. The agent must run on this Mac: a chat website or a cloud
+agent cannot reach Kinokiln.
+
+**Codex**
+
+```bash
+codex mcp add kinokiln -- "$HOME/.local/bin/kinokiln" mcp
+mkdir -p ~/.agents/skills
+ln -sfn ~/.claude/skills/kinokiln-* ~/.agents/skills/
+```
+
+The last two lines give Codex Kinokiln's skills, the guides for making good pictures and films.
+Codex gives up on a tool after 60 seconds. To let it wait for a clip in one go, open
+`~/.codex/config.toml` and add the last line here:
+
+```toml
+[mcp_servers.kinokiln]
+command = "/Users/you/.local/bin/kinokiln"
+args = ["mcp"]
+tool_timeout_sec = 660
+```
+
+Check with `codex mcp list`, then start a new Codex session.
+
+**VS Code (Copilot)**
+
+```bash
+code --add-mcp "{\"name\":\"kinokiln\",\"command\":\"$HOME/.local/bin/kinokiln\",\"args\":[\"mcp\"]}"
+```
+
+**Cursor, Claude Desktop and LM Studio**
+
+Print the settings with your own folder filled in:
+
+```bash
+cat <<END
+{
+  "mcpServers": {
+    "kinokiln": { "command": "$HOME/.local/bin/kinokiln", "args": ["mcp"] }
+  }
+}
+END
+```
+
+Put them in the agent's settings file, then restart it. If the file already has `mcpServers`, add
+only the `kinokiln` line inside it.
+
+| Agent | Settings file |
+|---|---|
+| Cursor | `~/.cursor/mcp.json` |
+| Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| LM Studio | In the app: Program tab, Install, Edit mcp.json |
+
+Most other agents that support local (stdio) MCP servers take the same command and arguments.
+
+**Local models** (LM Studio and others). Choose a model that can call tools. The list of
+Kinokiln's tools alone takes about 10,000 tokens, so give it a context of 32,000 or more. The
+model also shares the Mac's memory with Kinokiln's: on 36 GB, use a small one.
+
+**What has been tried.** Kinokiln is developed with Claude Code. Codex connects and finds all the
+tools and skills, and the VS Code command writes the right settings; making a film from start to
+finish has only been done with Claude Code. The others follow those agents' own documentation.
+
+To disconnect Codex: `codex mcp remove kinokiln && rm ~/.agents/skills/kinokiln-*`. For the others,
+delete the `kinokiln` entry.
 
 ## Build from source
 

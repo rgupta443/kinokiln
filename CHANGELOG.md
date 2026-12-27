@@ -4,6 +4,11 @@ What was added, and when. Nothing has been released yet: the first release will 
 
 ## Unreleased
 
+### 28 December 2026
+- The README says how to connect Codex, VS Code, Cursor, Claude Desktop and LM Studio.
+- Tools wait 50 seconds by default instead of 60, so agents that stop a call after a minute get an
+  answer.
+
 ### 27 December 2026
 - Kinokiln is licensed under Apache-2.0.
 - The README has every install step, with what each one should show.
