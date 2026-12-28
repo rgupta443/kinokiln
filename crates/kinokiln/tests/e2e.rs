@@ -177,6 +177,36 @@ async fn generate_ingests_asset_with_thumbs_and_sidecar() {
         .await
         .unwrap();
     assert_eq!(detail["job_params"]["seed"], 5);
+
+    // In whole or in part: browsers jump around in a film with Range requests.
+    let whole = std::fs::read(a["path"].as_str().unwrap()).unwrap();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = format!("{}/files/{asset_id}", e.client.base());
+    let r = http.get(&url).send().await.unwrap();
+    assert_eq!(
+        (r.status().as_u16(), &r.headers()["accept-ranges"]),
+        (200, &"bytes".parse().unwrap())
+    );
+    assert_eq!(r.bytes().await.unwrap(), whole);
+    let r = http
+        .get(&url)
+        .header("range", "bytes=10-19")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 206);
+    assert_eq!(
+        r.headers()["content-range"],
+        format!("bytes 10-19/{}", whole.len())
+    );
+    assert_eq!(r.bytes().await.unwrap(), whole[10..20]);
+    let r = http
+        .get(&url)
+        .header("range", "bytes=99999999-")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 416);
     e.daemon.stop().await.unwrap();
 }
 
@@ -2093,6 +2123,97 @@ async fn assemble_end_to_end() {
         ))
         .await
         .contains("focus")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_collects_its_pieces_and_puts_them_away() {
+    let e = env().await;
+    // Two agents at work at once, each with its own MCP server.
+    let mut agents = vec![];
+    for _ in 0..2 {
+        let (server_io, client_io) = tokio::io::duplex(1 << 20);
+        let server = KinokilnMcp::new(e.paths.clone(), false);
+        tokio::spawn(async move {
+            let running = server.serve(server_io).await.unwrap();
+            let _ = running.waiting().await;
+        });
+        agents.push(().serve(client_io).await.unwrap());
+    }
+    let call = |agent: usize, name: &'static str, a: Value| {
+        let agent = &agents[agent];
+        async move {
+            let r = agent
+                .call_tool(CallToolRequestParams::new(name).with_arguments(args(a)))
+                .await
+                .unwrap();
+            let body = text_of(&r);
+            assert_eq!(body["jobs"][0]["status"], "succeeded", "{body}");
+            let id = &body["jobs"][0]["assets"][0]["asset_id"];
+            id.as_str().unwrap().to_string()
+        }
+    };
+    let still = |prompt: &str, project: Option<&str>| {
+        json!({ "prompt": prompt, "project": project, "engine": "fake", "width": 320,
+                "height": 192, "params": { "steps": 1, "step_delay": 0.0 } })
+    };
+    let edit = |project: &str, clip: &str| {
+        json!({ "project": project, "timeline": { "resolution": 180,
+                "clips": [ { "asset": clip, "duration_s": 1.5 } ] } })
+    };
+    let get = async |path: &str| e.client.get_value(path).await.unwrap();
+    let ids = async |query: &str| -> Vec<String> {
+        let v = get(&format!("/api/assets?{query}")).await;
+        let list = v["assets"].as_array().unwrap().iter();
+        list.map(|a| a["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    // The first piece starts a draft, which shows everything made for it.
+    let one_off = call(0, "image_generate", still("a gull", None)).await;
+    let used = call(0, "image_generate", still("a boat", Some("Harbour Film"))).await;
+    let unused = call(0, "image_generate", still("a pier", Some("harbour-film"))).await;
+    let p = get("/api/projects").await["projects"][0].clone();
+    assert_eq!(
+        (&p["id"], &p["name"]),
+        (&json!("harbour-film"), &json!("Harbour Film"))
+    );
+    assert_eq!((&p["done"], &p["versions"]), (&json!(false), &json!(0)));
+    assert_eq!(ids("pieces_of=harbour-film").await, [&*unused, &*used]);
+    assert_eq!(ids("finished=true").await.len(), 3, "nothing is hidden yet");
+
+    // It has no timeline to render or patch yet.
+    let bare = json!({ "kind": "video.assemble", "params": { "project": "harbour-film" } });
+    let err = e.client.post_value("/api/jobs", &bare).await.unwrap_err();
+    assert!(err.to_string().contains("has no edit yet"), "{err}");
+
+    // The film puts them away, used or not. The one-off stays.
+    let film = call(0, "video_assemble", edit("Harbour Film", &used)).await;
+    assert_eq!(get("/api/projects").await["projects"][0]["done"], true);
+    assert_eq!(ids("finished=true").await, [&*film, &*one_off]);
+    assert_eq!(ids("pieces_of=harbour-film").await.len(), 3);
+
+    // An agent that names the project only at the end: what it made meanwhile goes with it,
+    // and not what another agent made at the same time.
+    let clip = call(0, "image_generate", still("a tram", None)).await;
+    call(0, "image_generate", still("a bus", None)).await;
+    let theirs = call(1, "image_generate", still("a logo", None)).await;
+    let city = call(0, "video_assemble", edit("City", &clip)).await;
+    assert_eq!(
+        ids("finished=true").await,
+        [&*city, &*theirs, &*film, &*one_off]
+    );
+
+    // A request that is refused starts nothing.
+    let bad = json!({ "kind": "image.generate", "engine": "nope", "project": "Ghost",
+                      "params": { "prompt": "x" } });
+    assert!(e.client.post_value("/api/jobs", &bad).await.is_err());
+    assert_eq!(
+        get("/api/projects").await["projects"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
     );
 }
 

@@ -26,6 +26,10 @@ scene you write (video_motion: product demos, launch films, animated titles and 
 sharp text; load the kinokiln-motion skill first) and assembling \
 finished videos (video_assemble: clips, voice-over, music, captions, titles; pass `project` \
 to keep an edit as a draft and revise it later with `patch`, see projects_list). \
+For anything made from several pieces (a film, an ad, a reel), choose a short project name \
+first and pass it as `project` on every call, from the first still or voice line to \
+video_assemble: the user follows the draft in the gallery, and the pieces are put away once \
+the film is done. Leave it out for a one-off. \
 Generation runs as queued jobs in a local daemon, one at a time. \
 Generate tools wait up to `wait_s` seconds (default 50) and return the finished assets with \
 small previews; if a job is still running they return its job id, and jobs_wait continues \
@@ -85,6 +89,9 @@ pub struct ImageGenerateArgs {
     pub steps: Option<u32>,
     /// Extra engine-specific parameters (see the engine's defaults in engines_list).
     pub params: Option<Map<String, Value>>,
+    /// The film or other larger work this is for: a short name, the same for every piece. The
+    /// first use starts a draft that collects them. Omit for a one-off.
+    pub project: Option<String>,
     /// Seconds to wait for the result (default 50, max 600). 0 returns job ids immediately.
     pub wait_s: Option<u64>,
 }
@@ -103,6 +110,9 @@ pub struct ImageEditArgs {
     pub seed: Option<i64>,
     pub steps: Option<u32>,
     pub params: Option<Map<String, Value>>,
+    /// The film or other larger work this is for: a short name, the same for every piece. The
+    /// first use starts a draft that collects them. Omit for a one-off.
+    pub project: Option<String>,
     /// Seconds to wait for the result (default 50, max 600).
     pub wait_s: Option<u64>,
 }
@@ -162,6 +172,9 @@ pub struct VideoMotionArgs {
     pub motion_blur: Option<f64>,
     /// A title for the video in the library.
     pub title: Option<String>,
+    /// The film or other larger work this is for: a short name, the same for every piece. The
+    /// first use starts a draft that collects them. Omit for a one-off.
+    pub project: Option<String>,
     /// Seconds to wait for the render (default 50, max 600). A minute of film takes a
     /// few minutes: expect a job id back and follow with jobs_wait.
     pub wait_s: Option<u64>,
@@ -202,6 +215,9 @@ pub struct VideoGenerateArgs {
     pub steps: Option<u32>,
     pub negative_prompt: Option<String>,
     pub params: Option<Map<String, Value>>,
+    /// The film or other larger work this is for: a short name, the same for every piece. The
+    /// first use starts a draft that collects them. Omit for a one-off.
+    pub project: Option<String>,
     /// Seconds to wait (default 50, max 600). Clips take minutes: expect job ids back and
     /// follow with jobs_wait.
     pub wait_s: Option<u64>,
@@ -233,6 +249,9 @@ pub struct SpeechGenerateArgs {
     pub engine: Option<String>,
     pub seed: Option<i64>,
     pub params: Option<Map<String, Value>>,
+    /// The film or other larger work this is for: a short name, the same for every piece. The
+    /// first use starts a draft that collects them. Omit for a one-off.
+    pub project: Option<String>,
     /// Seconds to wait (default 50, max 600).
     pub wait_s: Option<u64>,
 }
@@ -261,6 +280,9 @@ pub struct MusicGenerateArgs {
     pub seed: Option<i64>,
     pub steps: Option<u32>,
     pub params: Option<Map<String, Value>>,
+    /// The film or other larger work this is for: a short name, the same for every piece. The
+    /// first use starts a draft that collects them. Omit for a one-off.
+    pub project: Option<String>,
     /// Seconds to wait (default 50, max 600).
     pub wait_s: Option<u64>,
 }
@@ -291,6 +313,9 @@ pub struct VideoLipsyncArgs {
     /// Where to stop in the audio, in seconds (default its end). The result is this long.
     pub audio_out_s: Option<f64>,
     pub engine: Option<String>,
+    /// The film or other larger work this is for: a short name, the same for every piece. The
+    /// first use starts a draft that collects them. Omit for a one-off.
+    pub project: Option<String>,
     /// Seconds to wait (default 50, max 600).
     pub wait_s: Option<u64>,
 }
@@ -322,6 +347,9 @@ pub struct ImageTransformArgs {
     pub scale: Option<f64>,
     pub engine: Option<String>,
     pub params: Option<Map<String, Value>>,
+    /// The film or other larger work this is for: a short name, the same for every piece. The
+    /// first use starts a draft that collects them. Omit for a one-off.
+    pub project: Option<String>,
     pub wait_s: Option<u64>,
 }
 
@@ -494,6 +522,8 @@ pub struct PresetsListArgs {
 pub struct KinokilnMcp {
     paths: Paths,
     autostart: bool,
+    /// Sent with every job, so that the pieces of a film can be told from other work.
+    session: String,
     client: Mutex<Option<DaemonClient>>,
     #[allow(dead_code, reason = "used by the tool_handler macro")]
     tool_router: ToolRouter<Self>,
@@ -506,6 +536,7 @@ impl KinokilnMcp {
         Self {
             paths,
             autostart,
+            session: crate::util::new_session_id(),
             client: Mutex::new(None),
             tool_router: Self::tool_router(),
         }
@@ -556,7 +587,8 @@ impl KinokilnMcp {
     }
 
     async fn submit(&self, job: &NewJob) -> Result<String, CallToolResult> {
-        let body = serde_json::to_value(job).expect("serializable");
+        let mut body = serde_json::to_value(job).expect("serializable");
+        body["session"] = json!(self.session);
         let v = self.call("POST", "/api/jobs", Some(&body)).await?;
         v["job"]["id"]
             .as_str()
@@ -764,11 +796,13 @@ impl KinokilnMcp {
             put(&mut p, "seed", a.seed.map(|s| s + i as i64));
             let job = NewJob {
                 kind: "image.generate".into(),
+                project: a.project.clone(),
                 engine: a.engine.clone(),
                 params: p,
                 inputs: inputs.clone(),
                 priority: 0,
                 characters: a.characters.clone().unwrap_or_default(),
+                ..Default::default()
             };
             ids.push(try_tool!(self.submit(&job).await));
         }
@@ -805,11 +839,13 @@ impl KinokilnMcp {
         );
         let job = NewJob {
             kind: "image.edit".into(),
+            project: a.project,
             engine: a.engine,
             params,
             inputs,
             priority: 0,
             characters: a.characters.unwrap_or_default(),
+            ..Default::default()
         };
         let id = try_tool!(self.submit(&job).await);
         self.wait_jobs(&[id], wait_of(a.wait_s), &meta, &peer, true)
@@ -856,6 +892,7 @@ impl KinokilnMcp {
         }
         let job = NewJob {
             kind: "video.generate".into(),
+            project: a.project,
             engine: a.engine,
             params,
             inputs,
@@ -896,6 +933,7 @@ impl KinokilnMcp {
             .unwrap_or_default();
         let job = NewJob {
             kind: "audio.speech".into(),
+            project: a.project,
             engine: a.engine,
             params,
             inputs,
@@ -930,6 +968,7 @@ impl KinokilnMcp {
         put(&mut params, "steps", a.steps);
         let job = NewJob {
             kind: "audio.music".into(),
+            project: a.project,
             engine: a.engine,
             params,
             ..Default::default()
@@ -1023,6 +1062,7 @@ impl KinokilnMcp {
         put(&mut params, "title", a.title);
         let job = NewJob {
             kind: "video.motion".into(),
+            project: a.project,
             params,
             ..Default::default()
         };
@@ -1078,6 +1118,7 @@ impl KinokilnMcp {
         put(&mut params, "audio_out_s", a.audio_out_s);
         let job = NewJob {
             kind: "video.lipsync".into(),
+            project: a.project,
             engine: a.engine,
             params,
             inputs: vec![
@@ -1122,6 +1163,7 @@ impl KinokilnMcp {
         put(&mut params, "scale", a.scale);
         let job = NewJob {
             kind: "image.transform".into(),
+            project: a.project,
             engine: a.engine,
             params,
             inputs: vec![NewInput {
@@ -1315,7 +1357,7 @@ impl KinokilnMcp {
             let body = json!({
                 "projects": v["projects"],
                 "note": if none {
-                    "No projects yet: pass project to video_assemble to keep an edit as a draft."
+                    "No projects yet: pass project when making something to start a draft."
                 } else {
                     "Pass an id for the saved timeline and history; revise with \
                      video_assemble(project=id, patch=[...])."

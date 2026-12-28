@@ -68,6 +68,10 @@ draft.
 - Small, slow action: a look, a breath, a slow walk, a smile. Fast action breaks faces.
   Show the start and the end of a big action (a hand on the shutter; the shutter closed).
 
+Choose a short project name now ("the-ring") and pass it as `project` on every call from here
+to the final cut, retakes included. The user watches the draft fill up in the gallery, and
+its pieces are put away once the film is rendered.
+
 Queue them together with `wait_s: 0`, then `jobs_wait`:
 - `speech_generate` for each line, one voice; `music_generate` a little longer than the
   film. Check each line's `duration_s`: some seeds read far too slowly. Redo those with a

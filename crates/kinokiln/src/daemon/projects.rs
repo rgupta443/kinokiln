@@ -26,6 +26,26 @@ pub fn get(shared: &Shared, key: &str) -> Result<Project, ApiError> {
         .ok_or_else(|| ApiError::not_found(format!("unknown project {key:?}; see projects_list")))
 }
 
+/// The project a name or id refers to, or a new one of that name (true; not saved yet).
+pub fn find_or_new(shared: &Shared, name: &str) -> Result<(Project, bool), ApiError> {
+    if let Some(p) = find(shared, name)? {
+        return Ok((p, false));
+    }
+    let id = slugify(name);
+    validate_id(&id)?;
+    let p = Project {
+        id,
+        name: name.to_string(),
+        notes: None,
+        timeline: Value::Null,
+        title: None,
+        versions: vec![],
+        created_at: now(),
+        updated_at: now(),
+    };
+    Ok((p, true))
+}
+
 /// The timeline a `video.assemble` request renders, and its project when it names one:
 /// the request's own timeline, or the project's saved one, with `patch` applied.
 pub fn timeline_for(
@@ -50,7 +70,16 @@ pub fn timeline_for(
         return Ok((t, None));
     };
     let (mut t, project) = match find(shared, name)? {
-        Some(p) => (timeline.unwrap_or_else(|| p.timeline.clone()), p),
+        Some(p) => {
+            let saved = Some(&p.timeline).filter(|t| !t.is_null()).cloned();
+            let t = timeline.or(saved).ok_or_else(|| {
+                bad(format!(
+                    "project {} has no edit yet: pass the whole timeline",
+                    p.id
+                ))
+            })?;
+            (t, p)
+        }
         None => {
             let t = timeline.ok_or_else(|| {
                 bad(format!(
@@ -58,18 +87,7 @@ pub fn timeline_for(
                      (see projects_list for saved ones)"
                 ))
             })?;
-            let id = slugify(name);
-            validate_id(&id)?;
-            let p = Project {
-                id,
-                name: name.to_string(),
-                notes: None,
-                timeline: Value::Null,
-                title: None,
-                versions: vec![],
-                created_at: now(),
-                updated_at: now(),
-            };
+            let (p, _) = find_or_new(shared, name)?;
             (t, p)
         }
     };
@@ -212,6 +230,10 @@ pub fn view(shared: &Shared, p: &Project, full: bool) -> Result<Value, ApiError>
         .last()
         .map(|v| version_view(shared, v, false))
         .transpose()?;
+    let mut done = false;
+    for v in p.versions.iter().rev() {
+        done = done || !shared.store.job_assets(&v.job_id)?.is_empty();
+    }
     let mut out = json!({
         "id": p.id,
         "name": p.name,
@@ -219,6 +241,8 @@ pub fn view(shared: &Shared, p: &Project, full: bool) -> Result<Value, ApiError>
         "title": p.title,
         "versions": p.versions.len(),
         "latest": latest,
+        // False for a draft: nothing has been rendered yet.
+        "done": done,
         "created_at": p.created_at,
         "updated_at": p.updated_at,
         "tag": format!("project:{}", p.id),

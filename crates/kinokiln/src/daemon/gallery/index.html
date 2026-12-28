@@ -42,11 +42,8 @@
       <div class="head">
         <div class="head-title" id="head-title"></div>
         <div class="tools">
-          <label class="check" title="Leave out clips, start frames, voice lines and reference images that a later result was made from, and their unused takes">
+          <label class="check" title="Show only results: leave out what they were made from, takes that were not used, and older versions of a film">
             <input type="checkbox" id="finished"><span id="finished-label">Hide ingredients</span>
-          </label>
-          <label class="check" hidden title="Also show the clips, images, voice lines and music its versions were made from, with the takes that were not used">
-            <input type="checkbox" id="pieces"><span>Show pieces</span>
           </label>
           <select id="sort" aria-label="Sort">
             <option value="newest">Newest first</option>
@@ -57,6 +54,18 @@
           <button id="empty-trash" class="danger" hidden>Empty Trash…</button>
         </div>
       </div>
+
+      <!-- A project's film: the player, its versions, and its shots in order. -->
+      <section class="film" id="film" aria-label="Film" hidden>
+        <div class="film-top">
+          <div class="film-stage" id="film-stage"></div>
+          <div class="film-about">
+            <div class="film-side" id="film-side"></div>
+            <div class="film-shots" id="film-shots" hidden></div>
+          </div>
+        </div>
+      </section>
+      <div class="starters" id="starters" role="group" aria-label="Start something new" hidden></div>
 
       <div id="groups"></div>
       <div id="more" class="more" hidden>Loading more…</div>
@@ -78,11 +87,15 @@
     <aside class="drawer chat" id="chat" aria-label="Chat" hidden>
       <div class="drawer-head">
         <h2 id="chat-title">Chat</h2>
-        <button class="icon" id="chat-new" aria-label="New chat" title="New chat">＋</button>
-        <button class="icon" id="chat-past" aria-label="Earlier chats" title="Earlier chats">◷</button>
+        <button id="chat-new" title="Start a new chat">New</button>
+        <button id="chat-past" title="Earlier chats">History</button>
         <button class="icon" id="chat-delete" aria-label="Delete this chat" title="Delete this chat" hidden></button>
-        <button class="icon" id="chat-settings" aria-label="Chat settings" title="Settings">⚙︎</button>
         <button class="icon" id="chat-close" aria-label="Close the chat">✕</button>
+      </div>
+      <!-- Which AI answers, always in words, and the way to change it. -->
+      <div class="chat-ai" id="chat-ai" hidden>
+        <button class="ai-pick" type="button"></button>
+        <button id="chat-settings" type="button" title="Keys, models, spending and credit">Settings</button>
       </div>
       <ul id="chat-history" class="chat-history" hidden></ul>
       <div id="chat-setup" class="chat-setup" hidden></div>
@@ -105,8 +118,10 @@
   <!-- The way into the chat, always in sight; hidden while the chat or a selection is open. -->
   <form class="ask" id="ask" aria-label="Ask for something new">
     <input id="ask-text" placeholder="What would you like to make?" aria-label="What would you like to make?" autocomplete="off">
+    <button class="ai-pick" type="button"></button>
     <button class="primary">Ask</button>
   </form>
+  <div class="ai-menu" id="ai-menu" popover role="menu" aria-label="Which AI answers"></div>
 
   <div class="selbar" id="selbar" hidden role="toolbar" aria-label="Selection">
     <b id="sel-count"></b>
@@ -142,17 +157,19 @@
         <p class="prompt" id="d-prompt"></p>
         <div class="rating" id="d-rating" aria-label="Rating"></div>
         <div class="tags" id="d-tags"></div>
+        <div class="row" id="d-steps"></div>
         <div class="row">
-          <button id="d-copy">Copy path</button>
+          <a id="d-save">Download</a>
           <a id="d-open" target="_blank" rel="noopener">Open file</a>
-          <button id="d-chat">Use in chat</button>
           <button id="d-trash" class="danger push"></button>
           <button id="d-purge" class="danger" hidden>Delete permanently…</button>
         </div>
-        <div id="d-lineage"></div>
         <dl id="d-facts"></dl>
+        <div id="d-lineage"></div>
         <details>
-          <summary>Generation parameters</summary>
+          <summary>Technical details</summary>
+          <dl id="d-tech"></dl>
+          <button id="d-copy">Copy path</button>
           <pre id="d-params"></pre>
         </details>
       </section>
@@ -172,6 +189,7 @@
   </dialog>
 
   <script src="/app.js"></script>
+  <script src="/film.js"></script>
   <script src="/chat.js"></script>
 </body>
 </html>
