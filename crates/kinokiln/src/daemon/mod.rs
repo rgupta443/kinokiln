@@ -83,6 +83,10 @@ impl Shared {
         });
     }
 
+    pub fn emit_project(&self, id: &str) {
+        let _ = self.events.send(Event::Project { id: id.into() });
+    }
+
     pub fn gallery_url(&self) -> String {
         format!("http://127.0.0.1:{}/", self.port)
     }

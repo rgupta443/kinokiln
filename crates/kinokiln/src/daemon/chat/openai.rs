@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::llm::{Call, Output, Reply, Request, Stop, Usage, parse_input};
+use super::llm::{Call, Output, Piece, Reply, Request, Stop, Usage, parse_input, sources};
 use super::settings::{Active, Provider};
 use super::spending;
 
@@ -15,9 +15,9 @@ const TOO_LONG: &str = "The reply was too long and was cut off. Ask it to go on.
 
 pub async fn responses(
     req: Request<'_>,
-    on_text: &mut (dyn FnMut(&str) + Send),
+    on: &mut (dyn FnMut(Piece) + Send),
 ) -> Result<Reply, String> {
-    let tools: Vec<Value> = req
+    let mut tools: Vec<Value> = req
         .tools
         .iter()
         .map(|t| {
@@ -25,6 +25,9 @@ pub async fn responses(
                 "parameters": t.schema, "strict": false })
         })
         .collect();
+    if req.to.web {
+        tools.push(json!({ "type": "web_search" }));
+    }
     let body = json!({
         "model": req.to.model,
         "instructions": req.system,
@@ -38,8 +41,14 @@ pub async fn responses(
     let mut events = post(req.to, "responses", &body).await?;
     while let Some(ev) = events.next().await? {
         match ev["type"].as_str().unwrap_or("") {
-            "response.output_text.delta" => on_text(ev["delta"].as_str().unwrap_or("")),
+            "response.output_text.delta" => on(Piece::Text(ev["delta"].as_str().unwrap_or(""))),
+            "response.output_item.added" if ev["item"]["type"] == "web_search_call" => {
+                on(Piece::Web)
+            }
             "response.completed" => {
+                if let Some(line) = sources(cited(&ev["response"])) {
+                    on(Piece::Text(&line));
+                }
                 return Ok(read_response(&req.to.model, &ev["response"], None));
             }
             "response.incomplete" => {
@@ -57,6 +66,18 @@ pub async fn responses(
         }
     }
     Err("The connection was lost in the middle of the reply. Try again.".into())
+}
+
+/// (address, title) of what the reply cites.
+fn cited(r: &Value) -> Vec<(String, String)> {
+    let each = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    each(&r["output"])
+        .iter()
+        .flat_map(|i| each(&i["content"]))
+        .flat_map(|c| each(&c["annotations"]))
+        .filter(|a| a["type"] == "url_citation")
+        .map(|a| (text(&a["url"]), text(&a["title"])))
+        .collect()
 }
 
 fn read_response(model: &str, r: &Value, early: Option<String>) -> Reply {
@@ -82,6 +103,10 @@ fn read_response(model: &str, r: &Value, early: Option<String>) -> Reply {
         cached: details["cached_tokens"].as_u64().unwrap_or(0),
         cache_write: details["cache_write_tokens"].as_u64().unwrap_or(0),
         output: u["output_tokens"].as_u64().unwrap_or(0),
+        searches: items
+            .iter()
+            .filter(|i| i["type"] == "web_search_call" && i["action"]["type"] == "search")
+            .count() as u64,
         ..Default::default()
     };
     Reply {
@@ -121,7 +146,7 @@ fn labelled(out: &Output) -> String {
 
 pub async fn completions(
     req: Request<'_>,
-    on_text: &mut (dyn FnMut(&str) + Send),
+    on: &mut (dyn FnMut(Piece) + Send),
 ) -> Result<Reply, String> {
     let mut messages = vec![json!({ "role": "system", "content": req.system })];
     messages.extend_from_slice(req.history);
@@ -147,7 +172,7 @@ pub async fn completions(
             return Err(message(&ev, "the request failed"));
         }
         if let Some(delta) = so_far.add(&ev) {
-            on_text(&delta);
+            on(Piece::Text(&delta));
         }
     }
     so_far.finish()

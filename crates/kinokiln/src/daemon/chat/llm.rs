@@ -49,6 +49,8 @@ pub struct Usage {
     pub cached: u64,
     pub cache_write: u64,
     pub output: u64,
+    /// Web searches, which are billed one by one.
+    pub searches: u64,
     /// US$, as far as the prices are known.
     pub cost: f64,
     /// Some of it was with a model whose price is not known.
@@ -71,6 +73,7 @@ impl std::ops::AddAssign for Usage {
         self.cost += o.cost;
         self.unpriced |= o.unpriced;
         self.output += o.output;
+        self.searches += o.searches;
     }
 }
 
@@ -92,6 +95,37 @@ pub struct Reply {
     pub usage: Usage,
 }
 
+/// What streams in while the model replies.
+pub enum Piece<'a> {
+    Text(&'a str),
+    /// The provider is searching the web for it, or reading a page.
+    Web,
+}
+
+/// The pages a reply is based on, as a line to show under it.
+pub fn sources(mut pages: Vec<(String, String)>) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
+    pages.retain(|(url, _)| url.starts_with("http") && seen.insert(url.clone()));
+    let links: Vec<String> = pages
+        .iter()
+        .map(|(url, title)| {
+            let title: String = title
+                .chars()
+                .map(|c| if "[]\n".contains(c) { ' ' } else { c })
+                .take(80)
+                .collect();
+            let title = if title.trim().is_empty() {
+                url
+            } else {
+                title.trim()
+            };
+            // A bracket in an address would end the link early.
+            format!("[{title}]({})", url.replace('(', "%28").replace(')', "%29"))
+        })
+        .collect();
+    (!links.is_empty()).then(|| format!("\n\nSources: {}", links.join(", ")))
+}
+
 pub struct Request<'a> {
     pub to: &'a Active,
     pub system: &'a str,
@@ -99,14 +133,11 @@ pub struct Request<'a> {
     pub history: &'a [Value],
 }
 
-pub async fn send(
-    req: Request<'_>,
-    on_text: &mut (dyn FnMut(&str) + Send),
-) -> Result<Reply, String> {
+pub async fn send(req: Request<'_>, on: &mut (dyn FnMut(Piece) + Send)) -> Result<Reply, String> {
     match req.to.provider {
-        Provider::Claude => claude::send(req, on_text).await,
-        Provider::Openai => openai::responses(req, on_text).await,
-        Provider::Other => openai::completions(req, on_text).await,
+        Provider::Claude => claude::send(req, on).await,
+        Provider::Openai => openai::responses(req, on).await,
+        Provider::Other => openai::completions(req, on).await,
     }
 }
 

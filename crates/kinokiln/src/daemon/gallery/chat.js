@@ -31,9 +31,9 @@ const TOOL_NAMES = {
   audio_transcribe: "Listening to the words", engines_pull: "Installing a model", engines_list: "Checking the models",
   presets_list: "Looking through the styles", characters_list: "Looking up characters", character_save: "Saving a character",
   assets_search: "Searching the library", assets_get: "Looking at a file", assets_import: "Adding a file", assets_update: "Updating the library",
-  projects_list: "Looking up drafts", project_update: "Updating a draft", jobs_wait: "Waiting for a result",
+  projects_list: "Looking up projects", project_update: "Writing the plan", jobs_wait: "Waiting for a result",
   jobs_list: "Checking the queue", jobs_cancel: "Cancelling a job", status: "Checking the studio",
-  read_guide: "Reading a guide", write_scene: "Writing a scene",
+  web_search: "Looking on the web", read_guide: "Reading a guide", write_scene: "Writing a scene",
 };
 
 const IDEAS = [
@@ -398,6 +398,8 @@ function renderSetup(service, error = "") {
   url.value = a.base_url;
   const vision = el("input", { type: "checkbox" });
   vision.checked = a.vision;
+  const web = el("input", { type: "checkbox" });
+  web.checked = chat.settings.web;
   const model = el("select", { id: "setup-model" });
   const fillModels = (models) => {
     model.replaceChildren(...models.map((m) => el("option", { value: m.id }, m.name)));
@@ -418,6 +420,7 @@ function renderSetup(service, error = "") {
     if (key.value.trim()) change.key = key.value;
     if (active) change.model = model.value;
     if (service === "other") Object.assign(change, { base_url: url.value, vision: vision.checked });
+    else change.web = web.checked;
     try {
       const was = chat.settings.provider;
       const r = await api("/api/chat/settings", { method: "POST", body: JSON.stringify(change) });
@@ -440,7 +443,8 @@ function renderSetup(service, error = "") {
     el("label", {}, "API key", key),
     s.keys ? el("a", { href: s.keys, target: "_blank", rel: "noopener noreferrer" }, `Get a key from ${service === "claude" ? "Anthropic" : "OpenAI"}`) : "",
     active ? el("label", {}, "Model", model, el("span", { class: "muted" }, "Used for every reply from now on, also in the chat that is open. It does not change which models make your pictures and videos.")) : "",
-    service === "other" ? el("label", { class: "check" }, vision, el("span", {}, "This model can look at pictures")) : "",
+    service === "other" ? el("label", { class: "check" }, vision, el("span", {}, "This model can look at pictures"))
+      : el("label", { class: "check" }, web, el("span", {}, `Search the web when it helps, such as for a film's plan. ${s.company} bills about a cent a search`)),
     el("p", { class: "muted" }, service === "other"
       ? "The key is kept in a file on this Mac that only you can read. What you write, and small previews if the model can look at pictures, go to the address above."
       : `The key is kept in a file on this Mac that only you can read. What you write, and small previews of what is made, go to ${service === "claude" ? "Anthropic" : "OpenAI"} so that it can answer.`),

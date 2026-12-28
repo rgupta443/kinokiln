@@ -20,6 +20,7 @@ pub mod media;
 pub mod models;
 pub mod motion;
 pub mod paths;
+pub mod plan;
 pub mod presets;
 pub mod setup;
 pub mod store;

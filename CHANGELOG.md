@@ -7,6 +7,13 @@ What was added, and when.
 What will be 0.1.0, the first public release. How it is coming together:
 
 ### 28 December 2026
+- **A plan to approve before a film is made**: the agent researches, writes the script shot by
+  shot and saves it with the look, sources and sample pictures. You read and edit it on the
+  project's page, colours and fonts included, and press Approve, or say so in the terminal.
+  Until then Kinokiln makes only a few sample pictures for it; afterwards it makes the whole film
+  without asking again, and the page shows how far each step is.
+- **The chat can search the web** with Claude and OpenAI, to research a film. It shows its
+  sources, counts the cost, and can be turned off in its settings.
 - **Ready-made blocks for motion graphics**: titles, lower thirds, bar, line and ring charts, big
   numbers, steps, captions, phone and browser frames, transitions and logo endings, for
   wide, square and vertical films. Four looks to start from; every font, colour, size and corner

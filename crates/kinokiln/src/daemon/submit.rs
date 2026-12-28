@@ -56,6 +56,7 @@ pub fn submit(shared: &Shared, mut req: NewJob) -> Result<Job, ApiError> {
     }
     let (project, is_new) = projects::find_or_new(shared, name.trim())?;
     req.project = Some(project.id.clone());
+    projects::may_make(shared, &project, &req)?;
     let job = queue(shared, req)?;
     if is_new {
         shared.store.put_project(&project)?;
