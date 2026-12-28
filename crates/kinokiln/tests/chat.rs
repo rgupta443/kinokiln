@@ -344,10 +344,20 @@ async fn claude_runs_tools_and_is_sent_its_reasoning_back() {
     assert_eq!(items[1]["state"], "done");
     assert_eq!(items[2]["state"], "failed", "its input was not JSON");
     assert_eq!(items[3]["text"], "Ready.");
+    let usage = &chat["usage"];
     assert_eq!(
-        chat["usage"],
-        json!({ "input": 200, "cached": 180, "output": 40 })
+        (&usage["input"], &usage["cached"]),
+        (&json!(200), &json!(180))
     );
+    // Twice 10 new, 90 cached and 20 written tokens, at $4, $0.20 and $20 a million.
+    let cost = usage["cost"].as_f64().unwrap();
+    assert!((cost - 0.000_916).abs() < 1e-9, "{usage}");
+    let spent = async || e.client.get_value("/api/chat/spending").await.unwrap();
+    assert_eq!(spent().await["spent"], usage["cost"]);
+    assert!(spent().await["credit"].is_null());
+    let credit = json!({ "provider": "claude", "amount": 100 });
+    let set = e.client.post_value("/api/chat/spending", &credit).await;
+    assert_eq!(set.unwrap()["credit"]["left"], 100.0);
 
     let first = service.request(0);
     assert_eq!(first["model"], "claude-opus-5-6");
@@ -365,6 +375,11 @@ async fn claude_runs_tools_and_is_sent_its_reasoning_back() {
     let more = json!({ "text": "Go on" });
     e.client.post_value(&url, &more).await.unwrap();
     let chat = e.finished(&id).await;
+    let left = spent().await["credit"]["left"].as_f64().unwrap();
+    assert!(
+        left < 100.0 && left > 99.99,
+        "a reply cut off is paid for: {left}"
+    );
     let items = chat["items"].as_array().unwrap();
     assert_eq!(items.last().unwrap()["kind"], "notice", "{chat}");
     assert_eq!(
@@ -408,10 +423,12 @@ async fn openai_keeps_its_reasoning_between_calls() {
     let chat = e.finished(&id).await;
     assert_eq!(chat["items"][1]["state"], "done", "{chat}");
     assert_eq!(chat["items"][2]["text"], "All good.");
+    let usage = &chat["usage"];
     assert_eq!(
-        chat["usage"],
-        json!({ "input": 100, "cached": 80, "output": 10 })
+        (&usage["input"], &usage["cached"]),
+        (&json!(100), &json!(80))
     );
+    assert_eq!(usage["unpriced"], true, "a model without a known price");
     assert_eq!(service.requests.lock().unwrap()[0].0, "/responses");
     let second = service.request(1);
     assert_eq!(second["store"], false);

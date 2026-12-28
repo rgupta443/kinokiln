@@ -369,14 +369,20 @@ If the page does not open, for example after restarting the Mac, start the studi
 - It goes on working if you close the page. **Stop** ends the reply and cancels what it is making.
 - To start from something you made, open it and choose **Use in chat**. To use a file from
   elsewhere on the Mac, give the chat its full path.
-- The line under the chat shows how much was read and written, which is what a service charges for.
-  Each new chat starts by reading about 13,000 tokens of instructions; a one-minute film takes many
+- The line under the chat shows about what it has cost, and the credit left. Click it for more: see
+  "Spending and credit" below. Each new chat starts by reading about 13,000 tokens of instructions; a one-minute film takes many
   steps and reads far more.
 
 **Your key** is kept in `~/Kinokiln/chat.json`, which only your user account can read. It is sent
 only to the service it belongs to, and never shown again in the page; "Remove key" in the chat's
 settings deletes it. What you write, and small previews of the results if the model can look at
 pictures, go to the service you chose. Chats are saved in `~/Kinokiln/chats`.
+
+**Spending and credit.** Anthropic and OpenAI do not let an app read the credit on your account. So
+the chat adds up what its own replies cost, from the published prices, and you can enter the credit
+you have now (say $100) to have it count down. These are estimates: replies you stop halfway,
+models whose price Kinokiln does not know, and anything else that uses your account are not
+counted. The settings link to the exact balance. With OpenRouter you see its own figures.
 
 **Local models** need to be able to call tools and to have a context of 32,000 tokens or more
 (LM Studio and Ollama use less unless you raise it). They share the Mac's memory with Kinokiln's

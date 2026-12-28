@@ -41,18 +41,35 @@ impl Output {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Usage {
-    /// Everything read, cached or not.
+    /// Everything read: cached, written to the cache, or neither.
     pub input: u64,
     pub cached: u64,
+    pub cache_write: u64,
     pub output: u64,
+    /// US$, as far as the prices are known.
+    pub cost: f64,
+    /// Some of it was with a model whose price is not known.
+    pub unpriced: bool,
+}
+
+impl Usage {
+    pub fn priced(mut self, cost: Option<f64>) -> Self {
+        self.cost = cost.unwrap_or(0.0);
+        self.unpriced = cost.is_none();
+        self
+    }
 }
 
 impl std::ops::AddAssign for Usage {
     fn add_assign(&mut self, o: Self) {
         self.input += o.input;
         self.cached += o.cached;
+        self.cache_write += o.cache_write;
+        self.cost += o.cost;
+        self.unpriced |= o.unpriced;
         self.output += o.output;
     }
 }

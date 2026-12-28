@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::llm::{Call, Output, Reply, Request, Stop, Usage};
 use super::settings::Active;
+use super::spending;
 
 const MODELS: [(&str, &str); 3] = [
     ("claude-opus-5-6", "Claude Opus 5.6 (recommended)"),
@@ -116,11 +117,16 @@ pub async fn send(
         .collect();
     let u = &message.usage;
     let cached = count(u.cache_read_input_tokens);
+    let cache_write = count(u.cache_creation_input_tokens);
     let usage = Usage {
-        input: count(Some(u.input_tokens)) + count(u.cache_creation_input_tokens) + cached,
+        input: count(u.input_tokens) + cache_write + cached,
         cached,
-        output: count(Some(u.output_tokens)),
+        cache_write,
+        output: count(u.output_tokens),
+        ..Default::default()
     };
+    // The model that answered, which is another one after a fallback.
+    let usage = usage.priced(spending::cost(message.model.as_str(), &usage));
     // A reply that ended early can hold half a call, which cannot be sent back.
     let entries = match stop {
         Stop::Early(_) => vec![],

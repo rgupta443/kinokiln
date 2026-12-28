@@ -6,7 +6,8 @@ What was added, and when. Nothing has been released yet: the first release will 
 
 ### 28 December 2026
 - **Chat in the studio page**, for people without a coding agent: with your own Claude or OpenAI
-  API key, a local model, or any service that speaks OpenAI's format.
+  API key, a local model, or any service that speaks OpenAI's format. It shows about what it has
+  cost, and counts down the credit you enter.
 - Building from source needs Rust 1.94.1 or later.
 - The README says how to connect Codex, VS Code, Cursor, Claude Desktop and LM Studio.
 - Tools wait 50 seconds by default instead of 60, so agents that stop a call after a minute get an
