@@ -2,9 +2,9 @@
 
 What was added, and when.
 
-## Unreleased
+## 0.1.0, 28 December 2026
 
-What will be 0.1.0, the first public release. How it is coming together:
+The first public release. How it came together:
 
 ### 28 December 2026
 - **A plan to approve before a film is made**: the agent researches, writes the script shot by
