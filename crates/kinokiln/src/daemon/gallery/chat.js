@@ -163,12 +163,9 @@ const modelName = (id) => {
 function renderChatState() {
   const using = chat.settings?.ready ? chat.settings.provider : null;
   $("#chat-title").textContent = chat.setup ? (using ? "AI and key settings" : "Set up the chat") : chat.title || "Chat";
-  $("#chat-settings").hidden = !using || chat.setup;
-  if (using) $("#chat-settings").replaceChildren(
-    el("span", { class: "muted" }, "AI"),
-    el("b", {}, [SERVICES[using].label, modelName(chat.settings.accounts[using].model)].join(" · ")),
-    el("span", { class: "change" }, "Change"));
   $("#chat-title").title = chat.title;
+  $("#chat-ai").hidden = !using || chat.setup;
+  renderPicks();
   $("#chat-stop").hidden = !chat.running;
   $("#chat-send").hidden = chat.running;
   $("#chat-delete").hidden = !chat.id || chat.setup;
@@ -285,12 +282,109 @@ async function showHistory() {
 
 // ---- setting up ----------------------------------------------------------------------
 
-function showSetup(on) {
+// ---- which AI answers ----------------------------------------------------------------
+
+// Connected once, a service can be picked again without its key.
+const connected = (id) => Boolean(chat.settings?.accounts?.[id]?.model);
+
+function renderPicks() {
+  const id = chat.settings?.ready ? chat.settings.provider : null;
+  const name = id ? modelName(chat.settings.accounts[id].model) : "";
+  for (const b of document.querySelectorAll(".ai-pick")) {
+    b.hidden = !chat.settings;
+    b.title = id ? `${SERVICES[id].label} · ${name}. Choose another AI or model` : "Choose the AI that answers";
+    b.setAttribute("aria-haspopup", "menu");
+    b.replaceChildren(el("span", {}, !id ? "Choose an AI" : b.closest(".ask") ? name : `${SERVICES[id].label} · ${name}`), el("i", { "aria-hidden": "true" }, "▾"));
+  }
+}
+
+// The models of every connected service, with the one in use marked. Each list fills in as
+// its service answers.
+async function openPicks(button) {
+  const menu = $("#ai-menu");
+  chat.settings = await api("/api/chat/settings"); // another window may have changed it
+  renderPicks();
+  const ids = Object.keys(SERVICES).filter(connected);
+  if (!ids.length) return openSetup();
+  const lists = Object.fromEntries(ids.map((id) => [id, { models: [{ id: chat.settings.accounts[id].model, name: chat.settings.accounts[id].model }], note: "Loading the others…" }]));
+  const place = () => {
+    const at = button.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px`;
+    const above = at.top > innerHeight / 2;
+    menu.style.top = above ? "auto" : `${at.bottom + 6}px`;
+    menu.style.bottom = above ? `${innerHeight - at.top + 6}px` : "auto";
+    menu.style.maxHeight = `${Math.min(440, (above ? at.top : innerHeight - at.bottom) - 18)}px`;
+  };
+  const draw = () => {
+    const had = menu.contains(document.activeElement) ? document.activeElement.dataset.pick : null;
+    menu.replaceChildren(
+      ...ids.flatMap((id) => [
+        el("h3", {}, SERVICES[id].label),
+        ...lists[id].models.map((m) => {
+          const on = chat.settings.ready && id === chat.settings.provider && m.id === chat.settings.accounts[id].model;
+          return el("button", { role: "menuitemradio", "aria-checked": String(on), "data-pick": `${id} ${m.id}`, onclick: () => attempt(() => usePick(id, m.id)) },
+            el("span", { class: "tick", "aria-hidden": "true" }, on ? "✓" : ""), el("span", {}, m.name.startsWith("claude-") ? modelName(m.name) : m.name.replace(/^Claude /, "")));
+        }),
+        lists[id].note ? el("p", { class: "muted" }, lists[id].note) : "",
+      ]),
+      el("hr"),
+      ...Object.keys(SERVICES).filter((id) => !connected(id)).map((id) =>
+        el("button", { role: "menuitem", "data-pick": id, onclick: () => attempt(() => openSetup(id)) }, el("span", { class: "tick" }, "+"),
+          id === "other" ? "Connect a local or other AI…" : `Add ${id === "claude" ? "a Claude" : "an OpenAI"} key…`)),
+      el("button", { role: "menuitem", "data-pick": "settings", onclick: () => attempt(() => openSetup()) }, el("span", { class: "tick" }), "Keys and settings…"));
+    if (!menu.matches(":popover-open")) return;
+    place();
+    if (had) [...menu.querySelectorAll("button")].find((b) => b.dataset.pick === had)?.focus();
+  };
+  draw();
+  menu.showPopover();
+  place();
+  (menu.querySelector('[aria-checked="true"]') || menu.querySelector("button")).focus();
+  await Promise.all(ids.map(async (id) => {
+    try {
+      const { models } = await api(`/api/chat/models?provider=${id}`);
+      if (models.length) lists[id].models = models;
+      lists[id].note = "";
+    } catch (e) {
+      lists[id].note = e.message;
+    }
+    draw();
+  }));
+}
+
+async function usePick(id, model) {
+  $("#ai-menu").hidePopover();
+  const was = chat.settings.provider;
+  if (chat.settings.ready && was === id && chat.settings.accounts[id].model === model) return;
+  const picks = document.querySelectorAll(".ai-pick");
+  for (const b of picks) b.disabled = true;
+  try {
+    const r = await api("/api/chat/settings", { method: "POST", body: JSON.stringify({ provider: id, model }) });
+    chat.settings = r.settings;
+    chat.models = r.models;
+  } finally {
+    for (const b of picks) b.disabled = false;
+  }
+  const moved = was !== id && chat.id;
+  if (moved) openChat(""); // a conversation stays with the service it began with
+  if (chat.setup) showSetup(false); else renderChatState();
+  refreshSpending();
+  const name = `${SERVICES[id].label} · ${modelName(chat.settings.accounts[id].model)}`;
+  toast(moved ? `${name} answers in a new chat. The earlier one is under History` : `${name} answers from now on`);
+}
+
+async function openSetup(service = chat.settings?.provider || "claude") {
+  if ($("#ai-menu").matches(":popover-open")) $("#ai-menu").hidePopover();
+  if ($("#chat").hidden) await setChat(true);
+  showSetup(true, service);
+}
+
+function showSetup(on, service = chat.settings.provider || "claude") {
   chat.setup = on;
   $("#chat-setup").hidden = !on;
   $("#chat-body").hidden = on;
   $("#chat-history").hidden = true;
-  if (on) renderSetup(chat.settings.provider || "claude"); else renderChat();
+  if (on) renderSetup(service); else renderChat();
 }
 
 function renderSetup(service, error = "") {
@@ -479,6 +573,14 @@ async function askFromLibrary() {
 
 $("#starters").replaceChildren(...STARTERS.map(([mark, label, text]) =>
   el("button", { onclick: () => startWith(text) }, icon(mark), label)));
+for (const b of document.querySelectorAll(".ai-pick")) b.addEventListener("click", () => attempt(() => openPicks(b)));
+$("#ai-menu").addEventListener("keydown", (e) => {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const all = [...$("#ai-menu").querySelectorAll("button")];
+  all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
+});
 $("#chat-open").prepend(icon("chat"));
 $("#ask").prepend(icon("chat"));
 $("#ask").addEventListener("submit", (e) => { e.preventDefault(); attempt(askFromLibrary); });
@@ -505,6 +607,7 @@ $("#chat-text").addEventListener("keydown", (e) => {
 });
 
 if (prefs.chat) attempt(() => setChat(true));
+else api("/api/chat/settings").then((s) => { chat.settings = s; renderPicks(); }).catch(() => {});
 
 // ---- start ---------------------------------------------------------------------------
 

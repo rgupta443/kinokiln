@@ -390,11 +390,13 @@ If the page does not open, for example after restarting the Mac, start the studi
 - To start from something you made, open it and choose **Change it** or another
   next step. To use a file from
   elsewhere on the Mac, give the chat its full path.
-- The bar at the top of the chat names the AI and model that answer. Choose **Change** there to
-  pick another model, replace or remove the key, or switch service. Claude starts with Opus 5.6;
-  OpenAI starts with the newest chat model your account has; a local service starts with the first
-  one it lists. A new model answers from the next message on. Switching service starts a new
-  chat: earlier ones stay under **History** and go on only with the service they began with.
+- **Choose the AI** from the menu in the box at the bottom, or at the top of the chat. It lists the
+  models of every service you have connected, so you can move between Claude, OpenAI and a local
+  model in one click, without pasting a key again. "Settings" beside it is for keys and credit.
+- Claude starts with Opus 5.6, OpenAI with the newest chat model your account has, and a local
+  service with the first one it lists. Another model of the same service answers from the next
+  message on. Another service starts a new chat: earlier ones stay under **History** and go on
+  only with the service they began with.
 - The line under the chat shows about what it has cost, and the credit left. Click it for more: see
   "Spending and credit" below. Each new chat starts by reading about 13,000 tokens of instructions; a one-minute film takes many
   steps and reads far more.

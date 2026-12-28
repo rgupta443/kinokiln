@@ -1068,7 +1068,7 @@ $("#d-purge").addEventListener("click", () => {
 
 const typing = (e) => ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName);
 document.addEventListener("keydown", (e) => {
-  if ($("#confirm").open) return;
+  if ($("#confirm").open || $("#ai-menu").matches(":popover-open")) return;
   if (detail.open) {
     if (typing(e) || ["VIDEO", "AUDIO"].includes(e.target.tagName)) return;
     if (e.key === "ArrowLeft") step(-1);

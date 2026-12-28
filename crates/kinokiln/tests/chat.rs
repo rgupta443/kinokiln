@@ -493,3 +493,33 @@ async fn settings_that_do_not_work_are_not_saved() {
     assert!(!e.paths.chat_settings().exists());
     e.daemon.stop().await.unwrap();
 }
+
+/// Two services stay connected: the page lists both, and moves between them without a key.
+#[tokio::test(flavor = "multi_thread")]
+async fn switching_between_connected_services() {
+    let e = env().await;
+    let (_, url) = Service::start(vec![]).await;
+    let models = async |p: &str| {
+        let path = format!("/api/chat/models?provider={p}");
+        e.client.get_value(&path).await
+    };
+    e.connect("other", &url, json!({})).await;
+    e.connect("openai", &url, json!({})).await;
+    for p in ["other", "openai"] {
+        assert_eq!(models(p).await.unwrap()["models"][0]["id"], "gpt-9-test");
+    }
+    assert!(models("claude").await.is_err(), "never connected");
+
+    let to = json!({ "provider": "other", "model": "gpt-9-test" });
+    let r = e
+        .client
+        .post_value("/api/chat/settings", &to)
+        .await
+        .unwrap();
+    assert_eq!(r["settings"]["provider"], "other");
+    for p in ["other", "openai"] {
+        assert_eq!(r["settings"]["accounts"][p]["has_key"], true, "{p}");
+    }
+    assert!(!r.to_string().contains(KEY));
+    e.daemon.stop().await.unwrap();
+}

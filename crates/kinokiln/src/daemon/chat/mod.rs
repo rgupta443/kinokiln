@@ -20,7 +20,7 @@ use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -347,7 +347,7 @@ fn begin(s: &AppState, chat: &Arc<Chat>, body: Message, to: Active) -> Result<()
         }
         if live.saved.provider != to.provider {
             return Err(ApiError::conflict(
-                "this chat was with another service; start a new chat",
+                "this chat began with another service; switch back to it, or start a new chat",
             ));
         }
         live.turn = Some(stop);
@@ -619,8 +619,22 @@ fn active(s: &Shared) -> Result<Active, ApiError> {
         .ok_or_else(|| ApiError::bad("choose a service for the chat first"))
 }
 
-async fn get_models(State(s): State<AppState>) -> ApiResult {
-    let models = llm::models(&active(&s)?).await.map_err(ApiError::bad)?;
+#[derive(Deserialize)]
+struct ModelsQuery {
+    /// A connected service other than the one in use.
+    provider: Option<Provider>,
+}
+
+async fn get_models(State(s): State<AppState>, Query(q): Query<ModelsQuery>) -> ApiResult {
+    let to = match q.provider {
+        // One that was never connected has no model, and is not asked.
+        Some(p) => Settings::load(&s.paths)?
+            .resolve(p)
+            .filter(|a| !a.model.is_empty())
+            .ok_or_else(|| ApiError::bad("connect that service first"))?,
+        None => active(&s)?,
+    };
+    let models = llm::models(&to).await.map_err(ApiError::bad)?;
     Ok(Json(json!({ "models": models })))
 }
 

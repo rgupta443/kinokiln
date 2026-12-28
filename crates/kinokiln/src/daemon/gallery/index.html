@@ -93,7 +93,10 @@
         <button class="icon" id="chat-close" aria-label="Close the chat">✕</button>
       </div>
       <!-- Which AI answers, always in words, and the way to change it. -->
-      <button id="chat-settings" class="chat-ai" type="button" hidden></button>
+      <div class="chat-ai" id="chat-ai" hidden>
+        <button class="ai-pick" type="button"></button>
+        <button id="chat-settings" type="button" title="Keys, models, spending and credit">Settings</button>
+      </div>
       <ul id="chat-history" class="chat-history" hidden></ul>
       <div id="chat-setup" class="chat-setup" hidden></div>
       <div id="chat-body" class="chat-body" hidden>
@@ -115,8 +118,10 @@
   <!-- The way into the chat, always in sight; hidden while the chat or a selection is open. -->
   <form class="ask" id="ask" aria-label="Ask for something new">
     <input id="ask-text" placeholder="What would you like to make?" aria-label="What would you like to make?" autocomplete="off">
+    <button class="ai-pick" type="button"></button>
     <button class="primary">Ask</button>
   </form>
+  <div class="ai-menu" id="ai-menu" popover role="menu" aria-label="Which AI answers"></div>
 
   <div class="selbar" id="selbar" hidden role="toolbar" aria-label="Selection">
     <b id="sel-count"></b>
