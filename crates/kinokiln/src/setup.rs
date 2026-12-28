@@ -206,10 +206,7 @@ pub async fn connect_claude(paths: &Paths) -> anyhow::Result<()> {
             command.display()
         );
     }
-    let (linked, kept) = link_skills(
-        &paths.repo.join(".claude/skills"),
-        &home.join(".claude/skills"),
-    )?;
+    let (linked, kept) = link_skills(&paths.skills(), &home.join(".claude/skills"))?;
     println!("Claude Code skills linked: {linked}");
     for name in kept {
         println!("note ~/.claude/skills/{name} is not Kinokiln's; left as it is");

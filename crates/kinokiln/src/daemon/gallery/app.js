@@ -378,6 +378,7 @@ async function cancelJob(id) {
 }
 
 function setActivity(open) {
+  if (open && !$("#chat").hidden) setChat(false);
   $("#activity").hidden = !open;
   $("#activity-open").setAttribute("aria-expanded", String(open));
   document.body.classList.toggle("with-activity", open);
@@ -465,7 +466,7 @@ function renderEmpty() {
       : [...state.jobs.values()].some((j) => j.kind === "engine.pull" && LIVE.includes(j.status))
         ? "Kinokiln is downloading its models. What you make will appear here; you can close this page and come back."
       : onlyFilms() && state.counts?.all ? "No finished films yet. Everything else is under All media."
-      : "Nothing here yet. Ask Claude Code to generate something, for example “generate a cinematic photo of a lighthouse at dusk”.";
+      : "Nothing here yet. Open the chat, or your coding agent, and ask for something, for example “generate a cinematic photo of a lighthouse at dusk”.";
   }
 }
 
@@ -756,6 +757,7 @@ async function openAsset(id) {
   $("#d-trash").textContent = d.deleted_at ? "Put back" : "Move to Trash";
   $("#d-trash").classList.toggle("danger", !d.deleted_at);
   $("#d-purge").hidden = !d.deleted_at;
+  $("#d-chat").hidden = !!d.deleted_at;
   $("#d-params").textContent = JSON.stringify(d.job_params ?? d.meta ?? {}, null, 2);
   $("#d-lineage").replaceChildren(lineage("Made from", d.parents), lineage("Used in", d.children));
   const i = state.assets.findIndex((a) => a.id === id);
@@ -827,6 +829,7 @@ function connectEvents() {
     if (ev.type === "job") {
       state.jobs.set(ev.job.id, ev.job);
       renderJobs();
+      chatJobChanged(ev.job.id);
     } else if (ev.type === "asset") {
       applyAsset(ev.asset, true);
       countsSoon();
@@ -956,6 +959,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (typing(e)) e.target.blur();
     else if (state.selected.size) clearSelection();
+    else if (!$("#chat").hidden) setChat(false);
     else setActivity(false);
     return;
   }

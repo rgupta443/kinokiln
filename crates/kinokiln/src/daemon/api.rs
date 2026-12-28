@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_stream::wrappers::BroadcastStream;
 
-use super::{ApiError, Shared, characters, motion, projects, submit, trash};
+use super::{ApiError, Shared, characters, chat, motion, projects, submit, trash};
 use crate::models::{AssetDetail, CharacterSave, JobStatus, NewJob, Status};
 use crate::presets::Preset;
 use crate::store::{AssetQuery, AssetSort, AssetUpdate};
@@ -30,6 +30,7 @@ type ApiResult<T> = Result<Json<T>, ApiError>;
 
 const INDEX_HTML: &str = include_str!("gallery/index.html");
 const APP_JS: &str = include_str!("gallery/app.js");
+const CHAT_JS: &str = include_str!("gallery/chat.js");
 const STYLE_CSS: &str = include_str!("gallery/style.css");
 const LOGO_SVG: &str = include_str!("gallery/logo.svg");
 
@@ -54,6 +55,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/projects/{id}", get(get_project).patch(update_project))
         .route("/api/events", get(events))
         .route("/api/shutdown", post(shutdown))
+        .merge(chat::routes())
         .route("/files/{id}", get(file))
         .route("/thumbs/{id}", get(thumb))
         .route("/previews/{id}", get(preview))
@@ -67,6 +69,15 @@ pub fn router(state: AppState) -> Router {
                 (
                     [(header::CONTENT_TYPE, "text/javascript")],
                     gallery_file("app.js", APP_JS),
+                )
+            }),
+        )
+        .route(
+            "/chat.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    gallery_file("chat.js", CHAT_JS),
                 )
             }),
         )
@@ -242,19 +253,23 @@ async fn get_job(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult
 }
 
 async fn cancel_job(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    cancel(&s, &id).await
+}
+
+pub(super) async fn cancel(s: &AppState, id: &str) -> ApiResult<Value> {
     let job = s
         .store
-        .get_job(&id)?
+        .get_job(id)?
         .ok_or_else(|| ApiError::not_found(format!("job {id} not found")))?;
     if job.status.is_terminal() {
         return Ok(Json(json!({ "job": job, "note": "already finished" })));
     }
-    if s.store.cancel_queued(&id)? {
-        s.emit_job(&id);
+    if s.store.cancel_queued(id)? {
+        s.emit_job(id);
     } else {
-        let _ = s.ctl.send(super::Control::Cancel(id.clone()));
+        let _ = s.ctl.send(super::Control::Cancel(id.to_string()));
     }
-    Ok(Json(json!({ "job": s.store.get_job(&id)? })))
+    Ok(Json(json!({ "job": s.store.get_job(id)? })))
 }
 
 #[derive(Deserialize)]
@@ -534,7 +549,9 @@ async fn shutdown(
     State(s): State<AppState>,
     Query(q): Query<ShutdownQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let busy = s.runtime.read().unwrap().running.is_some() || s.store.count_queued()? > 0;
+    let busy = s.runtime.read().unwrap().running.is_some()
+        || s.store.count_queued()? > 0
+        || s.chats.busy();
     if busy && !q.force {
         return Err(ApiError::conflict(
             "jobs are running or queued; pass ?force=true to stop anyway",

@@ -4,6 +4,7 @@ mod api;
 mod assemble;
 mod awake;
 pub mod characters;
+mod chat;
 pub mod memory;
 mod motion;
 pub mod projects;
@@ -59,6 +60,7 @@ pub struct Shared {
     pub shutdown: watch::Sender<bool>,
     /// Memory readings (macOS; scripted in tests).
     pub mem: Arc<dyn Probe>,
+    pub chats: chat::Chats,
 }
 
 impl Shared {
@@ -204,6 +206,7 @@ pub async fn start_with(
         started: Instant::now(),
         shutdown,
         mem,
+        chats: chat::Chats::new(&paths),
     });
 
     let info = DaemonInfo {
@@ -266,7 +269,7 @@ pub async fn serve(paths: Paths) -> anyhow::Result<()> {
     handle.stop().await
 }
 
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let tmp = path.with_extension("tmp");

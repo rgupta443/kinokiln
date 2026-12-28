@@ -6,7 +6,8 @@ A local generative media studio for Apple Silicon, driven by Claude Code. You as
 for images, video clips, voice-overs and music, and finished edits made from them; Kinokiln
 runs the models on your Mac's GPU and keeps everything in a searchable library with a live
 gallery. It is a standard MCP server, so [other AI agents](#other-ai-agents) on the same Mac, such
-as Codex, Cursor or LM Studio, can use it too.
+as Codex, Cursor or LM Studio, can use it too. Without any agent, use the
+[chat in the studio page](#chat-in-the-studio) with your own API key or a local model.
 
 ```
 Claude Code ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln serve (daemon) ──NDJSON──▶ Python model workers (MLX)
@@ -228,8 +229,9 @@ You should see a version of each.
 
 ### Step 4. Claude Code
 
-To use only another agent, skip this step; setup then notes that Claude Code was not found, which
-is fine. Connect yours after step 7, as in [Other AI agents](#other-ai-agents).
+To use only another agent, or the [chat in the studio page](#chat-in-the-studio), skip this step;
+setup then notes that Claude Code was not found, which is fine. Connect another agent after step 7,
+as in [Other AI agents](#other-ai-agents).
 
 Install [Claude Code](https://claude.com/claude-code) and sign in, then check:
 
@@ -289,7 +291,8 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
 
 ### Step 8. Make something
 
-Start a **new** Claude Code session (one that was already open does not have the tools):
+Without Claude Code, open <http://127.0.0.1:7788/>, choose **Chat** and ask there (see
+[Chat in the studio](#chat-in-the-studio)). With it, start a **new** session (one that was already open does not have the tools):
 
 ```bash
 claude
@@ -342,6 +345,39 @@ bash ~/Kinokiln/app/install.sh --uninstall
 If you built from source, see [Build from source](#build-from-source) for both.
 
 That leaves your films, projects and models in `~/Kinokiln`. Delete that folder to remove them too.
+
+## Chat in the studio
+
+The studio page has its own assistant, for people who do not use a coding agent. Open
+<http://127.0.0.1:7788/> and choose **Chat**. The first time, it asks which service should do the
+thinking:
+
+| Service | What you need | Cost |
+|---|---|---|
+| Claude | An [Anthropic API key](https://platform.claude.com/settings/keys) | Anthropic bills your account for what the chat reads and writes |
+| OpenAI | An [OpenAI API key](https://platform.openai.com/api-keys) | OpenAI bills your account in the same way |
+| Local or other | The address of a service that speaks OpenAI's format, such as LM Studio (`http://127.0.0.1:1234/v1`), Ollama (`http://127.0.0.1:11434/v1`) or OpenRouter | Free on your own Mac |
+
+An API key is separate from a Claude or ChatGPT subscription. Pictures, video and sound are always
+made on your Mac and cost nothing.
+
+- Say what you want in plain words. Results appear in the chat and in the library, with the
+  progress of whatever is being made. The chat can do everything Claude Code can do with Kinokiln.
+- It goes on working if you close the page. **Stop** ends the reply and cancels what it is making.
+- To start from something you made, open it and choose **Use in chat**. To use a file from
+  elsewhere on the Mac, give the chat its full path.
+- The line under the chat shows how much was read and written, which is what a service charges for.
+  Each new chat starts by reading about 13,000 tokens of instructions; a one-minute film takes many
+  steps and reads far more.
+
+**Your key** is kept in `~/Kinokiln/chat.json`, which only your user account can read. It is sent
+only to the service it belongs to, and never shown again in the page; "Remove key" in the chat's
+settings deletes it. What you write, and small previews of the results if the model can look at
+pictures, go to the service you chose. Chats are saved in `~/Kinokiln/chats`.
+
+**Local models** need to be able to call tools and to have a context of 32,000 tokens or more
+(LM Studio and Ollama use less unless you raise it). They share the Mac's memory with Kinokiln's
+models, and small ones make more mistakes.
 
 ## Other AI agents
 
@@ -414,7 +450,7 @@ delete the `kinokiln` entry.
 
 ## Build from source
 
-Do steps 1 to 4 of the [install](#install) first. You also need [Rust](https://rustup.rs) 1.89 or
+Do steps 1 to 4 of the [install](#install) first. You also need [Rust](https://rustup.rs) 1.94.1 or
 later (`rustc --version` shows yours). Then, in place of step 5:
 
 ```bash

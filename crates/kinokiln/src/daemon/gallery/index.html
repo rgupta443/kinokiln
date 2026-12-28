@@ -31,6 +31,7 @@
       <header class="topbar">
         <button class="icon narrow-only" id="side-open" aria-label="Show the library list">☰</button>
         <input id="search" type="search" placeholder="Search prompts, titles and tags" autocomplete="off" aria-label="Search">
+        <button id="chat-open" class="chat-open" aria-expanded="false" aria-controls="chat">Chat</button>
         <button id="activity-open" class="activity-open" aria-expanded="false" aria-controls="activity">
           Activity<span class="count" id="activity-count" hidden></span>
         </button>
@@ -73,6 +74,32 @@
       </div>
       <ol id="jobs" class="job-list"></ol>
     </aside>
+
+    <aside class="drawer chat" id="chat" aria-label="Chat" hidden>
+      <div class="drawer-head">
+        <h2 id="chat-title">Chat</h2>
+        <button class="icon" id="chat-new" aria-label="New chat" title="New chat">＋</button>
+        <button class="icon" id="chat-past" aria-label="Earlier chats" title="Earlier chats">◷</button>
+        <button class="icon" id="chat-delete" aria-label="Delete this chat" title="Delete this chat" hidden></button>
+        <button class="icon" id="chat-settings" aria-label="Chat settings" title="Settings">⚙︎</button>
+        <button class="icon" id="chat-close" aria-label="Close the chat">✕</button>
+      </div>
+      <ul id="chat-history" class="chat-history" hidden></ul>
+      <div id="chat-setup" class="chat-setup" hidden></div>
+      <div id="chat-body" class="chat-body" hidden>
+        <div id="chat-log" class="chat-log">
+          <div id="chat-items"></div>
+          <div id="chat-partial" class="chat-reply"></div>
+        </div>
+        <form id="chat-form" class="chat-form">
+          <div id="chat-attached" class="chat-assets" hidden></div>
+          <textarea id="chat-text" rows="1" placeholder="What would you like to make?" aria-label="Message"></textarea>
+          <button id="chat-send" class="primary">Send</button>
+          <button id="chat-stop" type="button" hidden>Stop</button>
+        </form>
+        <p id="chat-foot" class="chat-foot"></p>
+      </div>
+    </aside>
   </div>
 
   <div class="selbar" id="selbar" hidden role="toolbar" aria-label="Selection">
@@ -112,6 +139,7 @@
         <div class="row">
           <button id="d-copy">Copy path</button>
           <a id="d-open" target="_blank" rel="noopener">Open file</a>
+          <button id="d-chat">Use in chat</button>
           <button id="d-trash" class="danger push"></button>
           <button id="d-purge" class="danger" hidden>Delete permanently…</button>
         </div>
@@ -138,5 +166,6 @@
   </dialog>
 
   <script src="/app.js"></script>
+  <script src="/chat.js"></script>
 </body>
 </html>
