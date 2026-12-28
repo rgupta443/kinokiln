@@ -65,7 +65,8 @@ takes about 4 s. Text is drawn in Rust with the macOS fonts, so any ffmpeg build
 product demo, a launch video, animated titles, charts or interface, with exact text and the
 product's own fonts and colours, which video models cannot do. The page draws any moment
 from the time alone (a small kit, `K`, supplies easing, springs, word reveals, pointer
-paths, camera moves and scenes), and headless Chrome captures every frame on four pages at
+paths, camera moves and scenes; ready-made blocks, `B`, supply titles, charts, captions,
+phone and browser frames, transitions and endings in the film's look), and headless Chrome captures every frame on four pages at
 once; six captures across each frame's shutter are averaged into motion blur, and frames
 where nothing moves are captured twice instead. A 42 s film at 1080p takes about 2.5
 minutes. `stills_at` returns chosen moments as one sheet in two or three seconds, which
@@ -87,6 +88,18 @@ what was made:
 - It opens on **Films**: the newest version of each project, and edits and motion graphics
   made outside one. (With no films yet, it opens on all media.) The buttons above them (one-minute
   film, picture, talking person, music and so on) start a request for you to finish in words.
+- **A film starts with a plan.** Its page shows the idea, the script shot by shot, the
+  characters, the look, the voice and music, and where the facts come from. Change any words,
+  colours or fonts right there, press **Ask for changes**, or press **Approve**. Until you do, only
+  a few sample pictures can be made for it. Then the page shows how far the pictures, clips,
+  voice, music and film are. In a terminal the agent shows you the same plan, and you answer it
+  there. Single pictures and clips need no approval.
+- **Learn from a reel.** Paste the link of a reel or video in the box at the bottom, or drop its
+  file on the page (in a terminal, give the agent the link or the file). Kinokiln measures its
+  shots, pace and words on this Mac, and the plan borrows how it is built, with a new story and new
+  characters. Links need `brew install yt-dlp`, and private posts do not work; a file always does.
+- If an agent in a terminal wrote the plan and you approve it on the page, tell that agent to go
+  on: a page cannot wake it. Or press **Make it here in the chat**.
 - A project starts as a **draft** in the sidebar with the first thing made for it, and its page
   fills up with every image, clip, voice line and song as they are made.
 - A finished project shows its **film**: a player with every version to choose from, and a
@@ -389,7 +402,7 @@ If the page does not open, for example after restarting the Mac, start the studi
 - It goes on working if you close the page. **Stop** ends the reply and cancels what it is making.
 - To start from something you made, open it and choose **Change it** or another
   next step. To use a file from
-  elsewhere on the Mac, give the chat its full path.
+  elsewhere on the Mac, drop it on the page or add it with the **+** button.
 - **Choose the AI** from the menu in the box at the bottom, or at the top of the chat. It lists the
   models of every service you have connected, so you can move between Claude, OpenAI and a local
   model in one click, without pasting a key again. "Settings" beside it is for keys and credit.
@@ -400,6 +413,10 @@ If the page does not open, for example after restarting the Mac, start the studi
 - The line under the chat shows about what it has cost, and the credit left. Click it for more: see
   "Spending and credit" below. Each new chat starts by reading about 13,000 tokens of instructions; a one-minute film takes many
   steps and reads far more.
+
+**The web.** With Claude and OpenAI the chat can search the web and read pages, mostly to research
+a film's plan, and lists its sources under the reply. Both charge about one cent a search, which
+the chat counts. Turn it off in the chat's settings. A local model plans without the web.
 
 **Your key** is kept in `~/Kinokiln/chat.json`, which only your user account can read. It is sent
 only to the service it belongs to, and never shown again in the page; "Remove key" in the chat's

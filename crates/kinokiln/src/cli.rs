@@ -252,6 +252,14 @@ async fn doctor(paths: &Paths) -> anyhow::Result<()> {
              or Brave, or set chrome in config.toml"
         ),
     }
+    if crate::video::tool("yt-dlp").is_absolute() {
+        println!("ok   yt-dlp, to study reels and videos by their link");
+    } else {
+        println!(
+            "note no yt-dlp: needed only to study a reel or video by its link (video_study); \
+             install it with `brew install yt-dlp`"
+        );
+    }
     match Registry::load(&paths.manifests_dir()) {
         Ok(reg) => {
             check(

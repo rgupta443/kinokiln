@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Every ready-made block, in one 30 s film. The numbers are made up.</title>
+<style>
+  html, body { width: 100vw; height: 100vh; margin: 0; overflow: hidden; }
+  .scene, #cuts { position: absolute; inset: 0; }
+  #app { height: 100%; padding: 22% 8% 0; font-size: 26px; background: var(--b-bg); }
+  #app div { padding: 24px 0; border-bottom: 2px solid var(--b-line); }
+  #page { height: 100%; padding: 7%; font-size: 40px; font-weight: 700; background: var(--b-panel); }
+</style>
+<body>
+  <div class="scene" id="s1"></div>
+  <div class="scene" id="s2"></div>
+  <div class="scene" id="s3"></div>
+  <div class="scene" id="s4"></div>
+  <div class="scene" id="s5"></div>
+  <div class="scene" id="s6"></div>
+  <div class="scene" id="s7"></div>
+  <div class="scene" id="s8"></div>
+  <div class="scene" id="s9"></div>
+  <div id="cuts"></div>
+  <div id="app"><b>Today</b><div>High water 06:12</div><div>Low water 12:25</div><div>High water 18:40</div></div>
+  <div id="page">Harbour times for the week</div>
+  <svg id="mark" viewBox="0 0 64 64" width="64" height="64"><circle cx="32" cy="32" r="30" fill="var(--b-accent)"/><path d="M12 36q10-10 20 0t20 0" fill="none" stroke="var(--b-on)" stroke-width="5" stroke-linecap="round"/></svg>
+  <script>
+    // A brand is a look with its own colours: ?look=paper&accent=c2452d tries another.
+    const q = new URLSearchParams(location.search);
+    K.film(30000, () => {
+      B.theme(q.get("look") || "ink", q.get("accent") ? { accent: `#${q.get("accent")}` } : {});
+      const tall = innerHeight > innerWidth;
+      const data = [{ label: "Mon", value: 3.1 }, { label: "Tue", value: 3.6 }, { label: "Wed", value: 4.2 }, { label: "Thu", value: 4.9, on: true }, { label: "Fri", value: 4.4 }];
+      const film = [
+        [4000, B.title("#s1", { kicker: "Sample film", text: "Why the sea <em>comes and goes</em>", sub: "The Moon does most of the work.", at: 200 })],
+        [3500, B.bars("#s2", { title: "High water this week, in metres", data, note: "Sample data", rows: tall })],
+        [3500, B.line("#s3", { title: "One day at the harbour wall", data: [1.2, 2.9, 4.6, 3.8, 1.9, 0.9, 2.2, 4.4].map((value, i) => ({ value, label: `${i * 3}:00` })), fmt: (v) => `${v.toFixed(1)} m`, note: "Sample data" })],
+        [3000, B.share("#s4", { value: 68, label: "of the pull comes from the Moon. The Sun adds the rest." })],
+        [3000, B.stat("#s5", { value: 12.4, suffix: " hours", label: "from one high water to the next" })],
+        [4000, B.steps("#s6", { title: "Reading a tide table", items: ["Find your harbour", { text: "Pick the day", more: "Times are in local time" }, "Add the clearance your boat needs"], focus: true })],
+        [3000, B.phone("#s7", { content: "#app", turn: tall ? 0 : -8 }), B.lowerThird("#s7", { name: "Tide clock", role: "The day at a glance", at: 500 })],
+        [3000, B.browser("#s8", { content: "#page", url: "tides.example" }), B.captions("#s8", { style: "boxed", lines: [{ text: "Every harbour has its own table.", start_s: 0.4, end_s: 2.8 }] })],
+        [3000, B.logo("#s9", { mark: "#mark", name: "Tideline", line: "Know the water before you go.", cta: "tides.example", at: 200 })],
+      ];
+      let t = 0;
+      film.forEach(([ms, ...blocks], i) => {
+        K.scene(`#s${i + 1}`, t, t + ms, (u) => blocks.forEach((b) => b(u)));
+        t += ms;
+        if (i === film.length - 1) return;
+        const cut = B.transition("#cuts", { kind: ["panel", "blinds", "iris", "flash"][i % 4], at: t });
+        K.scene(cut.el, t - 350, t + 350, (_, now) => cut(now));
+      });
+    });
+  </script>
+</body>
+</html>

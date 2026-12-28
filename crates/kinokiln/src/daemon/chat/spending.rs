@@ -76,6 +76,9 @@ fn price(model: &str, prompt: u64) -> Option<Price> {
     })
 }
 
+/// US$ for one web search, the same at both providers.
+const SEARCH: f64 = 0.01;
+
 /// What one request cost in US$, or `None` if the model's price is not known.
 pub fn cost(model: &str, u: &Usage) -> Option<f64> {
     let p = price(model, u.input)?;
@@ -85,7 +88,8 @@ pub fn cost(model: &str, u: &Usage) -> Option<f64> {
             + u.cached as f64 * p.cached
             + u.cache_write as f64 * p.cache_write
             + u.output as f64 * p.output)
-            / 1e6,
+            / 1e6
+            + u.searches as f64 * SEARCH,
     )
 }
 

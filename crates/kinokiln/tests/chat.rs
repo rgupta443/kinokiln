@@ -396,6 +396,104 @@ async fn claude_runs_tools_and_is_sent_its_reasoning_back() {
     e.daemon.stop().await.unwrap();
 }
 
+/// Claude searches, pauses, writes a plan and may not approve it itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_is_researched_and_then_approved_by_the_person() {
+    let e = env().await;
+    let whole = |i: u32, b: Value| {
+        vec![
+            json!({ "type": "content_block_start", "index": i, "content_block": b }),
+            json!({ "type": "content_block_stop", "index": i }),
+        ]
+    };
+    let search = || {
+        block(
+            0,
+            json!({ "type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {} }),
+            json!({ "type": "input_json_delta", "partial_json": r#"{"query":"lamps"}"# }),
+        )
+    };
+    let found = whole(
+        1,
+        json!({ "type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [
+            { "type": "web_search_result", "url": "https://example.com/a_(b)", "title": "Lamps",
+              "encrypted_content": "sealed", "page_age": null }] }),
+    );
+    let mut cites = says(0, "Lamps are old.");
+    let citation = json!({ "type": "web_search_result_location", "cited_text": "old",
+        "url": "https://example.com/a_(b)", "title": "Lamps", "encrypted_index": "x" });
+    cites.insert(
+        2,
+        json!({ "type": "content_block_delta", "index": 0,
+            "delta": { "type": "citations_delta", "citation": citation } }),
+    );
+    let mut paused = claude(vec![search(), found], "pause_turn");
+    let at = paused.len() - 2;
+    paused[at]["usage"]["server_tool_use"] =
+        json!({ "web_search_requests": 2, "web_fetch_requests": 0 });
+    let plan = json!({ "id": "Lamp", "plan": { "idea": "A lamp.",
+        "shots": [{ "seconds": 2, "picture": "A lamp" }] } })
+    .to_string();
+    let approve = r#"{"id":"lamp","approve":true}"#;
+    let (service, url) = Service::start(vec![
+        paused,
+        claude(vec![cites], "end_turn"),
+        claude(vec![uses(0, "project_update", &plan)], "tool_use"),
+        claude(vec![uses(0, "project_update", approve)], "tool_use"),
+        claude(vec![says(0, "Read it.")], "end_turn"),
+        claude(vec![uses(0, "project_update", approve)], "tool_use"),
+        claude(vec![says(0, "Off we go.")], "end_turn"),
+    ])
+    .await;
+    e.connect("claude", &url, json!({})).await;
+    let id = e.say("Research lamps").await;
+    let chat = e.finished(&id).await;
+    let items = &chat["items"];
+    assert_eq!(items[1]["name"], "web_search", "{chat}");
+    let text = items[2]["text"].as_str().unwrap();
+    assert!(
+        text.contains("[Lamps](https://example.com/a_%28b%29)"),
+        "{text}"
+    );
+    assert_eq!(chat["usage"]["searches"], 2);
+    assert!(chat["usage"]["cost"].as_f64().unwrap() > 0.02);
+    let first = service.request(0);
+    assert!(first["tools"].to_string().contains("web_search_2025"));
+    let after = service.request(1)["messages"].clone();
+    assert_eq!(
+        after.as_array().unwrap().len(),
+        2,
+        "nothing is added after a pause"
+    );
+    let sealed = &after[1]["content"][1]["content"][0]["encrypted_content"];
+    assert_eq!(sealed, "sealed");
+
+    let status = async || {
+        let v = e.client.get_value("/api/projects/lamp").await.unwrap();
+        v["project"]["plan"].clone()
+    };
+    let url = format!("/api/chats/{id}/messages");
+    let say = async |t: &str| {
+        e.client
+            .post_value(&url, &json!({ "text": t }))
+            .await
+            .unwrap();
+        e.finished(&id).await
+    };
+    let chat = say("Plan a film").await;
+    let last = chat["items"].as_array().unwrap();
+    assert_eq!(last[last.len() - 2]["state"], "failed", "{chat}");
+    assert_eq!(status().await["status"], "waiting");
+    assert_eq!(status().await["chat"], *id);
+    say("Approve").await;
+    assert_eq!(status().await["status"], "approved");
+
+    let off = json!({ "provider": "claude", "web": false });
+    let set = e.client.post_value("/api/chat/settings", &off).await;
+    assert_eq!(set.unwrap()["settings"]["web"], false);
+    e.daemon.stop().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn openai_keeps_its_reasoning_between_calls() {
     let e = env().await;
@@ -432,6 +530,11 @@ async fn openai_keeps_its_reasoning_between_calls() {
     assert_eq!(service.requests.lock().unwrap()[0].0, "/responses");
     let second = service.request(1);
     assert_eq!(second["store"], false);
+    assert!(
+        second["tools"]
+            .to_string()
+            .contains(r#"{"type":"web_search"}"#)
+    );
     assert_eq!(second["input"][1]["encrypted_content"], "x");
     assert_eq!(second["input"][3]["type"], "function_call_output");
     assert_eq!(second["input"][3]["call_id"], "call_1");

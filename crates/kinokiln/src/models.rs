@@ -265,6 +265,10 @@ pub enum Event {
     Asset {
         asset: Box<Asset>,
     },
+    /// A project's plan or details changed.
+    Project {
+        id: String,
+    },
     /// Assets deleted for good (the Trash was emptied).
     Purged {
         ids: Vec<String>,
@@ -408,6 +412,9 @@ pub struct Project {
     /// Every render, oldest first.
     #[serde(default)]
     pub versions: Vec<ProjectVersion>,
+    /// What it will be, for the person to approve before it is made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<crate::plan::SavedPlan>,
     #[serde(default)]
     pub created_at: f64,
     #[serde(default)]
@@ -424,7 +431,7 @@ pub struct ProjectVersion {
     pub created_at: f64,
 }
 
-/// Change a project's name, notes or render title, put an earlier version's timeline
+/// Change a project's name, notes, render title or plan, put an earlier version's timeline
 /// back, or delete it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProjectUpdate {
@@ -438,4 +445,19 @@ pub struct ProjectUpdate {
     pub revert_to: Option<u32>,
     #[serde(default)]
     pub delete: bool,
+    /// The whole plan. Starts the project if there is none of that name.
+    #[serde(default)]
+    pub plan: Option<Value>,
+    /// JSON Patch operations on the plan.
+    #[serde(default)]
+    pub plan_patch: Option<Value>,
+    /// The person approved the plan.
+    #[serde(default)]
+    pub approve: Option<bool>,
+    /// With `approve`: the `written_at` of the plan the person was looking at.
+    #[serde(default)]
+    pub seen: Option<f64>,
+    /// Changes the person wants in the plan.
+    #[serde(default)]
+    pub ask: Option<String>,
 }

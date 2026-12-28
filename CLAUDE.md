@@ -51,6 +51,13 @@ interface through the `kinokiln` MCP server.
     real footprint (`Probe`; `Scripted` in tests).
   - `daemon/submit.rs` - request -> job (engine choice, licence gating, params, seed).
   - `daemon/characters.rs` - saving characters; turning them into references + prompt text.
+  - `daemon/study.rs` - `video.study` jobs (`video_study`): fetching a link with yt-dlp, cuts and
+    movement with ffmpeg; the words come from an `audio.transcribe` job queued after it. Asking
+    again for the same video returns what is known.
+  - `plan.rs` - a film's plan (the MCP schema of `project_update(plan=...)`). `daemon/projects.rs`
+    holds the rule: a project whose plan is not approved gets only a few sample pictures
+    (`may_make`, called from `submit`), and changing what the plan says asks again. The page's
+    chat cannot approve a plan the person has not answered (`Plans` in `daemon/chat/mod.rs`).
   - `daemon/projects.rs` - drafts: saved assembly timelines, JSON Patch edits, versions. A
     draft starts with the first job that names it (`NewJob.project`); an asset's `project` is
     what it is a render of, `piece_of` what it was made for (hiding rules in `store.rs`).
@@ -70,7 +77,7 @@ interface through the `kinokiln` MCP server.
     tool shows up there by itself; give it a name in `gallery/chat.js` (`TOOL_NAMES`).
     Saved history is only ever added to: a model's signed reasoning is refused otherwise.
   - `daemon/api.rs` + `daemon/gallery/` - HTTP API and the gallery page: plain HTML, CSS and
-    JS (`app.js` the library, `film.js` a project's player and shots, `chat.js` the chat; they
+    JS (`app.js` the library, `plan.js` a project's plan, `film.js` a project's player and shots, `chat.js` the chat; they
     load in that order), plus `logo.svg` (the mark, also the favicon; `assets/icon.svg` is its app-icon
     form). Release builds embed them; a debug build reads them from the source tree on
     every request, so `cargo run -- serve` shows page edits on reload.
@@ -87,7 +94,8 @@ interface through the `kinokiln` MCP server.
     throwaway profile and speaks the DevTools protocol over a pipe; `mod.rs` captures
     frames on several pages, averages captures into motion blur and feeds ffmpeg;
     `kit.js` is the helper library (`K`) injected into every scene, and is documented in
-    the `kinokiln-motion` skill: change them together.
+    the `kinokiln-motion` skill; `blocks.js` is the ready-made blocks (`B`: titles, charts,
+    captions, frames, transitions) on top of it: change them and the skill together.
 - `engines/` - Python (uv, 3.12) model workers. `manifest/*.toml` declares each engine;
   `src/kinokiln_worker/engines/*.py` implements it. Engines whose dependencies clash with
   the shared environment get their own uv project in `engines/envs/<name>` (manifest
