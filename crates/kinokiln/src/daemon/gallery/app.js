@@ -59,6 +59,7 @@ const el = (tag, attrs = {}, ...children) => {
 };
 
 const ICONS = {
+  chat: '<path d="M3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5H8l-3.2 2.6V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3z"/>',
   film: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 3v10M11 3v10M2 6.3h3M2 9.7h3M11 6.3h3M11 9.7h3"/>',
   grid: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/>',
   image: '<rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="5.6" cy="6.4" r="1.1"/><path d="M2.5 11.5 6 8.5l2.5 2 2-1.7 3 2.7"/>',
@@ -466,7 +467,7 @@ function renderEmpty() {
       : [...state.jobs.values()].some((j) => j.kind === "engine.pull" && LIVE.includes(j.status))
         ? "Kinokiln is downloading its models. What you make will appear here; you can close this page and come back."
       : onlyFilms() && state.counts?.all ? "No finished films yet. Everything else is under All media."
-      : "Nothing here yet. Open the chat, or your coding agent, and ask for something, for example “generate a cinematic photo of a lighthouse at dusk”.";
+      : "Nothing here yet. Ask for something in the box below, or in your coding agent, for example “generate a cinematic photo of a lighthouse at dusk”.";
   }
 }
 

@@ -31,7 +31,7 @@
       <header class="topbar">
         <button class="icon narrow-only" id="side-open" aria-label="Show the library list">☰</button>
         <input id="search" type="search" placeholder="Search prompts, titles and tags" autocomplete="off" aria-label="Search">
-        <button id="chat-open" class="chat-open" aria-expanded="false" aria-controls="chat">Chat</button>
+        <button id="chat-open" class="chat-open" aria-expanded="false" aria-controls="chat"><span>Chat</span></button>
         <button id="activity-open" class="activity-open" aria-expanded="false" aria-controls="activity">
           Activity<span class="count" id="activity-count" hidden></span>
         </button>
@@ -101,6 +101,12 @@
       </div>
     </aside>
   </div>
+
+  <!-- The way into the chat, always in sight; hidden while the chat or a selection is open. -->
+  <form class="ask" id="ask" aria-label="Ask for something new">
+    <input id="ask-text" placeholder="What would you like to make?" aria-label="What would you like to make?" autocomplete="off">
+    <button class="primary">Ask</button>
+  </form>
 
   <div class="selbar" id="selbar" hidden role="toolbar" aria-label="Selection">
     <b id="sel-count"></b>
