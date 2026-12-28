@@ -33,7 +33,7 @@ interface through the `kinokiln` MCP server.
   are added with `video_assemble`. See the `kinokiln-motion` skill.
 - A finished film of about a minute (script, stills, 15 generated clips, titles, voice, music)
   in 30-40 minutes of machine time: see the `kinokiln-minute` skill.
-- Generation is queued and runs one job at a time. Calls wait up to `wait_s` (default 60 s);
+- Generation is queued and runs one job at a time. Calls wait up to `wait_s` (default 50 s);
   if a job is still running, call `jobs_wait` with the returned ids instead of resubmitting.
 - Pass files as asset ids (`a_...`) or absolute paths; paths are imported automatically.
 - Check `commercial_ok` on results before suggesting them for commercial use.
@@ -59,6 +59,14 @@ interface through the `kinokiln` MCP server.
     captions, rendering (no model worker).
   - `daemon/motion.rs` - `video.motion` jobs (no model worker) and the stills endpoint
     (`POST /api/motion/stills`, outside the queue).
+  - `daemon/chat/` - the studio page's chat, on the person's own API key or a local model:
+    the conversations and the agent loop (`mod.rs`), keys and settings (`settings.rs`; a
+    key must never reach the page, a log or a saved chat), the providers (`llm.rs`,
+    `claude.rs` with the `anthropic` SDK, `openai.rs`), costs (`spending.rs`: a price
+    table to extend when a provider adds a model), and its tools (`tools.rs`: the MCP
+    server run in-process, plus `read_guide` for the skills and `write_scene`). A new MCP
+    tool shows up there by itself; give it a name in `gallery/chat.js` (`TOOL_NAMES`).
+    Saved history is only ever added to: a model's signed reasoning is refused otherwise.
   - `daemon/api.rs` + `daemon/gallery/` - HTTP API and the gallery page: plain HTML, CSS and
     JS, plus `logo.svg` (the mark, also the favicon; `assets/icon.svg` is its app-icon
     form). Release builds embed them; a debug build reads them from the source tree on
