@@ -59,6 +59,13 @@ interface through the `kinokiln` MCP server.
     captions, rendering (no model worker).
   - `daemon/motion.rs` - `video.motion` jobs (no model worker) and the stills endpoint
     (`POST /api/motion/stills`, outside the queue).
+  - `daemon/chat/` - the studio page's chat, on the person's own API key or a local model:
+    the conversations and the agent loop (`mod.rs`), keys and settings (`settings.rs`; a
+    key must never reach the page, a log or a saved chat), the providers (`llm.rs`,
+    `claude.rs` with the `anthropic` SDK, `openai.rs`), and its tools (`tools.rs`: the MCP
+    server run in-process, plus `read_guide` for the skills and `write_scene`). A new MCP
+    tool shows up there by itself; give it a name in `gallery/chat.js` (`TOOL_NAMES`).
+    Saved history is only ever added to: a model's signed reasoning is refused otherwise.
   - `daemon/api.rs` + `daemon/gallery/` - HTTP API and the gallery page: plain HTML, CSS and
     JS, plus `logo.svg` (the mark, also the favicon; `assets/icon.svg` is its app-icon
     form). Release builds embed them; a debug build reads them from the source tree on

@@ -104,7 +104,7 @@ pub fn run() -> anyhow::Result<()> {
 fn init_tracing(cmd: &Cmd) {
     use tracing_subscriber::EnvFilter;
     let default = match cmd {
-        Cmd::Serve => "info,worker=debug",
+        Cmd::Serve => "info,worker=debug,rmcp=warn",
         _ => "warn",
     };
     let filter =

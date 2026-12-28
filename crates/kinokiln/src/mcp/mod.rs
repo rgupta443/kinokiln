@@ -3,6 +3,10 @@
 //! JSON text plus small JPEG previews.
 
 mod render;
+#[allow(
+    clippy::result_large_err,
+    reason = "the error is the tool's answer, and is returned at once"
+)]
 mod server;
 
 pub use server::KinokilnMcp;

@@ -44,6 +44,17 @@ impl Paths {
     pub fn previews(&self) -> PathBuf {
         self.home.join("previews")
     }
+    /// The chat's provider, model and keys.
+    pub fn chat_settings(&self) -> PathBuf {
+        self.home.join("chat.json")
+    }
+    pub fn chats(&self) -> PathBuf {
+        self.home.join("chats")
+    }
+    /// Motion graphics scenes written by the chat.
+    pub fn scenes(&self) -> PathBuf {
+        self.home.join("scenes")
+    }
     pub fn tmp(&self) -> PathBuf {
         self.home.join("tmp")
     }
@@ -101,6 +112,10 @@ impl Paths {
     }
     pub fn env_python(&self, env: Option<&str>) -> PathBuf {
         self.env_project(env).join(".venv/bin/python")
+    }
+    /// Kinokiln's guides for agents (Claude Code skills).
+    pub fn skills(&self) -> PathBuf {
+        self.repo.join(".claude/skills")
     }
     pub fn repo_presets(&self) -> PathBuf {
         self.repo.join("presets")
