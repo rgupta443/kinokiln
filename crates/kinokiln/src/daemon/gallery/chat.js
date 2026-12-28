@@ -154,23 +154,34 @@ function renderPartial() {
   followChat();
 }
 
+// "claude-opus-5-6" as people write it; other services' names are shown as they are.
+const modelName = (id) => {
+  const m = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?$/);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : id;
+};
+
 function renderChatState() {
-  $("#chat-title").textContent = chat.setup ? "Set up the chat" : chat.title || "Chat";
+  const using = chat.settings?.ready ? chat.settings.provider : null;
+  $("#chat-title").textContent = chat.setup ? (using ? "AI and key settings" : "Set up the chat") : chat.title || "Chat";
+  $("#chat-settings").hidden = !using || chat.setup;
+  if (using) $("#chat-settings").replaceChildren(
+    el("span", { class: "muted" }, "AI"),
+    el("b", {}, [SERVICES[using].label, modelName(chat.settings.accounts[using].model)].join(" · ")),
+    el("span", { class: "change" }, "Change"));
   $("#chat-title").title = chat.title;
   $("#chat-stop").hidden = !chat.running;
   $("#chat-send").hidden = chat.running;
   $("#chat-delete").hidden = !chat.id || chat.setup;
   $("#chat-open").classList.toggle("busy", chat.running);
-  const a = chat.settings?.accounts?.[chat.settings.provider];
   const u = chat.usage;
   const k = (n) => n < 1000 ? String(n) : n < 1e6 ? `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)}k` : `${(n / 1e6).toFixed(1)}M`;
   const tokens = u?.input ? `${k(u.input)} tokens read${u.cached ? ` (${k(u.cached)} from cache)` : ""}, ${k(u.output)} written` : "";
   const left = usdLeft(chat.spending);
   const exact = typeof chat.spending?.service?.left === "number";
   $("#chat-foot").replaceChildren(
-    [a?.model, u?.cost ? `this chat ${u.cost < 0.01 ? "" : "about "}${usd(u.cost)}` : tokens].filter(Boolean).join(" · "),
-    left !== null ? el("span", { class: left < 1 ? "low" : "" }, ` · ${exact || left < 0.01 ? "" : "about "}${usd(left)} left`) : "");
-  $("#chat-foot").title = [tokens, "Show spending and credit"].filter(Boolean).join(". ");
+    [u?.cost ? `this chat ${u.cost < 0.01 ? "" : "about "}${usd(u.cost)}` : tokens].filter(Boolean).join(" · "),
+    left !== null ? el("span", { class: left < 1 ? "low" : "" }, `${u?.cost || tokens ? " · " : ""}${exact || left < 0.01 ? "" : "about "}${usd(left)} left`) : "");
+  $("#chat-foot").title = [tokens, "Show spending, credit and settings"].filter(Boolean).join(". ");
 }
 
 function renderAttached() {
@@ -286,6 +297,8 @@ function renderSetup(service, error = "") {
   const s = SERVICES[service];
   const a = chat.settings.accounts[service];
   const active = chat.settings.provider === service && a.model;
+  const using = chat.settings.ready ? chat.settings.provider : null;
+  const verb = active ? "Save" : using ? `Switch to ${s.label === "Local or other" ? "this" : s.label}` : "Connect";
   const key = el("input", { type: "password", id: "setup-key", placeholder: a.has_key ? "Saved. Leave empty to keep it" : s.placeholder, autocomplete: "off", spellcheck: "false" });
   const url = el("input", { type: "url", id: "setup-url", autocomplete: "off", spellcheck: "false" });
   url.value = a.base_url;
@@ -302,7 +315,7 @@ function renderSetup(service, error = "") {
     if (!chat.models) api("/api/chat/models").then((r) => { chat.models = r.models; fillModels(r.models); }).catch(() => {});
   }
   const problem = el("p", { class: "err", role: "alert" }, error);
-  const save = el("button", { class: "primary", type: "submit" }, active ? "Save" : "Connect");
+  const save = el("button", { class: "primary", type: "submit" }, verb);
   const form = el("form", { class: "setup", onsubmit: async (e) => {
     e.preventDefault();
     save.disabled = true;
@@ -322,16 +335,17 @@ function renderSetup(service, error = "") {
     } catch (err) {
       problem.textContent = err.message;
       save.disabled = false;
-      save.textContent = active ? "Save" : "Connect";
+      save.textContent = verb;
     }
   } },
     el("div", { class: "seg", role: "group", "aria-label": "Service" }, Object.entries(SERVICES).map(([id, x]) =>
-      el("button", { type: "button", class: id === service ? "on" : "", "aria-pressed": String(id === service), onclick: () => renderSetup(id) }, x.label))),
+      el("button", { type: "button", class: id === service ? "on" : "", "aria-pressed": String(id === service), onclick: () => renderSetup(id) }, x.label, id === using ? el("span", { class: "in-use" }, "in use") : ""))),
     el("p", {}, s.about),
+    using && !active ? el("p", { class: "chat-notice" }, `The chat uses ${using === "other" ? "your local or other service" : SERVICES[using].label} until you switch. Switching starts a new chat. Earlier ones stay under History, and go on only with the service they began with.`) : "",
     service === "other" ? el("label", {}, "Address", url) : "",
     el("label", {}, "API key", key),
     s.keys ? el("a", { href: s.keys, target: "_blank", rel: "noopener noreferrer" }, `Get a key from ${service === "claude" ? "Anthropic" : "OpenAI"}`) : "",
-    active ? el("label", {}, "Model", model) : "",
+    active ? el("label", {}, "Model", model, el("span", { class: "muted" }, "Used for every reply from now on, also in the chat that is open. It does not change which models make your pictures and videos.")) : "",
     service === "other" ? el("label", { class: "check" }, vision, el("span", {}, "This model can look at pictures")) : "",
     el("p", { class: "muted" }, service === "other"
       ? "The key is kept in a file on this Mac that only you can read. What you write, and small previews if the model can look at pictures, go to the address above."
@@ -339,6 +353,14 @@ function renderSetup(service, error = "") {
     problem,
     el("div", { class: "setup-actions" },
       a.has_key ? el("button", { type: "button", class: "danger", onclick: () => attempt(async () => {
+        const ok = await confirmWith({
+          title: `Remove the ${s.company || "saved"} key?`,
+          text: active ? "The chat stops working until you add a key again or connect another service. Your chats, films and pictures stay."
+            : "It is deleted from this Mac. The service in use does not change.",
+          note: s.company ? `The key itself still works. To cancel it, delete it on ${s.company}'s website.` : "",
+          action: "Remove key",
+        });
+        if (!ok) return;
         chat.settings = await api(`/api/chat/settings/${service}`, { method: "DELETE" });
         chat.models = null;
         renderSetup(service);

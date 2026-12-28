@@ -16,6 +16,8 @@ What was added, and when. Nothing has been released yet: the first release will 
 - The studio page is easier to start with and get around: starting points for the usual things to
   make, clips that move under the pointer, sounds that play in place, downloads, next steps for
   whatever is open, and a Back button that works.
+- The chat names the AI and model in use, with a clear way to change it, and asks before it removes
+  a key.
 - Fixed: browsers could not jump to a moment in a video, because files were only sent whole.
 - Building from source needs Rust 1.94.1 or later.
 - The README says how to connect Codex, VS Code, Cursor, Claude Desktop and LM Studio.

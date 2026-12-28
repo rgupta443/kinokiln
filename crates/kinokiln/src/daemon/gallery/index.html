@@ -87,12 +87,13 @@
     <aside class="drawer chat" id="chat" aria-label="Chat" hidden>
       <div class="drawer-head">
         <h2 id="chat-title">Chat</h2>
-        <button class="icon" id="chat-new" aria-label="New chat" title="New chat">＋</button>
-        <button class="icon" id="chat-past" aria-label="Earlier chats" title="Earlier chats">◷</button>
+        <button id="chat-new" title="Start a new chat">New</button>
+        <button id="chat-past" title="Earlier chats">History</button>
         <button class="icon" id="chat-delete" aria-label="Delete this chat" title="Delete this chat" hidden></button>
-        <button class="icon" id="chat-settings" aria-label="Chat settings" title="Settings">⚙︎</button>
         <button class="icon" id="chat-close" aria-label="Close the chat">✕</button>
       </div>
+      <!-- Which AI answers, always in words, and the way to change it. -->
+      <button id="chat-settings" class="chat-ai" type="button" hidden></button>
       <ul id="chat-history" class="chat-history" hidden></ul>
       <div id="chat-setup" class="chat-setup" hidden></div>
       <div id="chat-body" class="chat-body" hidden>
