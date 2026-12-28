@@ -88,6 +88,14 @@ what was made:
 - It opens on **Films**: the newest version of each project, and edits and motion graphics
   made outside one. (With no films yet, it opens on all media.) The buttons above them (one-minute
   film, picture, talking person, music and so on) start a request for you to finish in words.
+- **A film starts with a plan.** Its page shows the idea, the script shot by shot, the
+  characters, the look, the voice and music, and where the facts come from. Change any words,
+  colours or fonts right there, press **Ask for changes**, or press **Approve**. Until you do, only
+  a few sample pictures can be made for it. Then the page shows how far the pictures, clips,
+  voice, music and film are. In a terminal the agent shows you the same plan, and you answer it
+  there. Single pictures and clips need no approval.
+- If an agent in a terminal wrote the plan and you approve it on the page, tell that agent to go
+  on: a page cannot wake it. Or press **Make it here in the chat**.
 - A project starts as a **draft** in the sidebar with the first thing made for it, and its page
   fills up with every image, clip, voice line and song as they are made.
 - A finished project shows its **film**: a player with every version to choose from, and a
@@ -401,6 +409,10 @@ If the page does not open, for example after restarting the Mac, start the studi
 - The line under the chat shows about what it has cost, and the credit left. Click it for more: see
   "Spending and credit" below. Each new chat starts by reading about 13,000 tokens of instructions; a one-minute film takes many
   steps and reads far more.
+
+**The web.** With Claude and OpenAI the chat can search the web and read pages, mostly to research
+a film's plan, and lists its sources under the reply. Both charge about one cent a search, which
+the chat counts. Turn it off in the chat's settings. A local model plans without the web.
 
 **Your key** is kept in `~/Kinokiln/chat.json`, which only your user account can read. It is sent
 only to the service it belongs to, and never shown again in the page; "Remove key" in the chat's

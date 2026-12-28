@@ -49,6 +49,8 @@ pub struct Account {
 pub struct Settings {
     pub provider: Option<Provider>,
     pub accounts: BTreeMap<Provider, Account>,
+    /// The person does not want the chat to search the web.
+    pub no_web: bool,
 }
 
 /// The provider and account in use, resolved.
@@ -59,6 +61,9 @@ pub struct Active {
     pub model: String,
     pub base_url: String,
     pub vision: bool,
+    /// The provider searches the web for the model. Local and other services have no such
+    /// tool that works everywhere.
+    pub web: bool,
 }
 
 /// A change from the page. Fields left out stay as they are.
@@ -69,6 +74,7 @@ pub struct Change {
     pub model: Option<String>,
     pub base_url: Option<String>,
     pub vision: Option<bool>,
+    pub web: Option<bool>,
 }
 
 impl Settings {
@@ -100,6 +106,7 @@ impl Settings {
                 url => url.into(),
             },
             vision: a.vision || provider != Provider::Other,
+            web: !self.no_web && provider != Provider::Other,
         })
     }
 
@@ -135,6 +142,9 @@ impl Settings {
         if provider != Provider::Other && a.key.is_empty() {
             return Err("an API key is needed".into());
         }
+        if let Some(web) = change.web {
+            next.no_web = !web;
+        }
         next.provider = Some(provider);
         let active = next.resolve(provider).expect("just added");
         Ok((next, active))
@@ -159,6 +169,7 @@ impl Settings {
             "provider": self.provider,
             "ready": self.active().is_some_and(|a| !a.model.is_empty()),
             "accounts": accounts,
+            "web": !self.no_web,
         })
     }
 }
@@ -189,6 +200,7 @@ mod tests {
             model: None,
             base_url: None,
             vision: None,
+            web: None,
         }
     }
 

@@ -30,6 +30,12 @@ For anything made from several pieces (a film, an ad, a reel), choose a short pr
 first and pass it as `project` on every call, from the first still or voice line to \
 video_assemble: the user follows the draft in the gallery, and the pieces are put away once \
 the film is done. Leave it out for a one-off. \
+Before making such a film, plan it: research, write the script shot by shot, save it with \
+project_update(id=<name>, plan={...}), make a sample picture of each character and of the look, \
+show the person the plan and wait for their yes. Then record it with approve=true and make \
+everything through to the finished film without asking again. They may also approve or edit the \
+plan in the gallery: read it again with projects_list(id=...) before you start. Single \
+pictures, clips and sounds, and editing what already exists, need no plan. \
 Generation runs as queued jobs in a local daemon, one at a time. \
 Generate tools wait up to `wait_s` seconds (default 50) and return the finished assets with \
 small previews; if a job is still running they return its job id, and jobs_wait continues \
@@ -457,6 +463,16 @@ pub struct ProjectUpdateArgs {
     pub revert_to: Option<u32>,
     /// true deletes the project (its renders stay in the library).
     pub delete: Option<bool>,
+    /// The film's plan, whole: written after the research and before anything is made, for the
+    /// person to approve. A new project name starts the project. Changing what it says later
+    /// (not its sample pictures) asks for approval again.
+    pub plan: Option<crate::plan::Plan>,
+    /// Changes to the saved plan as JSON Patch operations, e.g.
+    /// [{"op":"replace","path":"/shots/2/says","value":"Not today."}].
+    pub plan_patch: Option<Vec<serde_json::Map<String, Value>>>,
+    /// true: the person has read this plan and said yes to it. Only ever after their own words
+    /// ("approve", "go ahead"), never on your own judgement.
+    pub approve: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1346,8 +1362,8 @@ impl KinokilnMcp {
     }
 
     #[tool(
-        description = "Saved video edits (drafts made with video_assemble(project=...)): \
-        name, versions and the latest render. Pass an id for one in full: its saved timeline \
+        description = "Projects (films in the making): name, versions, the latest render and \
+        whether the plan is approved. Pass an id for one in full: its plan, its saved timeline \
         (to write a patch against) and every version with its render."
     )]
     async fn projects_list(&self, Parameters(a): Parameters<ProjectsListArgs>) -> ToolResult {
@@ -1392,9 +1408,11 @@ impl KinokilnMcp {
     }
 
     #[tool(
-        description = "Rename a project (draft), set its notes or render title, put an \
-        earlier version's timeline back (revert_to), or delete it. Renders stay in the \
-        library."
+        description = "Save a film's plan for the person to approve (`plan`, `plan_patch`), \
+        record that they approved it (`approve`), or rename a project (draft), set its notes or \
+        render title, put an earlier version's timeline back (revert_to), or delete it. Renders \
+        stay in the library. Until its plan is approved, only a few sample pictures can be made \
+        for a project."
     )]
     async fn project_update(&self, Parameters(a): Parameters<ProjectUpdateArgs>) -> ToolResult {
         let body = json!({
@@ -1402,6 +1420,9 @@ impl KinokilnMcp {
             "notes": a.notes,
             "title": a.title,
             "revert_to": a.revert_to,
+            "plan": a.plan,
+            "plan_patch": a.plan_patch,
+            "approve": a.approve,
             "delete": a.delete.unwrap_or(false),
         });
         let v = try_tool!(

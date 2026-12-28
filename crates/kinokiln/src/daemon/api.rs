@@ -32,6 +32,7 @@ type ApiResult<T> = Result<Json<T>, ApiError>;
 const INDEX_HTML: &str = include_str!("gallery/index.html");
 const APP_JS: &str = include_str!("gallery/app.js");
 const FILM_JS: &str = include_str!("gallery/film.js");
+const PLAN_JS: &str = include_str!("gallery/plan.js");
 const CHAT_JS: &str = include_str!("gallery/chat.js");
 const STYLE_CSS: &str = include_str!("gallery/style.css");
 const LOGO_SVG: &str = include_str!("gallery/logo.svg");
@@ -80,6 +81,15 @@ pub fn router(state: AppState) -> Router {
                 (
                     [(header::CONTENT_TYPE, "text/javascript")],
                     gallery_file("film.js", FILM_JS),
+                )
+            }),
+        )
+        .route(
+            "/plan.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    gallery_file("plan.js", PLAN_JS),
                 )
             }),
         )

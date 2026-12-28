@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{OnceCell, broadcast, watch};
 use tokio_stream::wrappers::BroadcastStream;
 
-use self::llm::{Call, Output, Stop, Usage};
+use self::llm::{Call, Output, Piece, Stop, Usage};
 use self::settings::{Active, Change, Provider, Settings};
 use self::spending::Spending;
 use self::tools::Tools;
@@ -401,26 +401,47 @@ async fn answer(
         .get_or_try_init(|| Tools::new(&s.paths))
         .await
         .map_err(|e| format!("Could not start the studio's tools: {e:#}"))?;
+    let system = format!(
+        "{}{}",
+        tools.system,
+        if to.web { tools::WEB } else { tools::NO_WEB }
+    );
     let bound_to = fingerprint(&to, tools);
+    let asked_at = now();
     for _ in 0..MAX_ROUNDS {
         let history = chat.update(|l| {
             l.saved.unbind(&bound_to);
             (l.saved.history.clone(), None)
         });
-        let mut on_text = |delta: &str| {
-            chat.update(|l| {
+        let mut on = |piece: Piece| match piece {
+            Piece::Text(delta) => chat.update(|l| {
                 l.partial.push_str(delta);
                 ((), Some(json!({ "type": "delta", "text": delta })))
-            })
+            }),
+            Piece::Web => {
+                chat.settle();
+                let again = matches!(chat.state.lock().unwrap().saved.items.last(),
+                    Some(Item::Tool { name, .. }) if name == "web_search");
+                if again {
+                    return;
+                }
+                chat.push(Item::Tool {
+                    name: "web_search".into(),
+                    state: ToolState::Done,
+                    jobs: vec![],
+                    assets: vec![],
+                    error: String::new(),
+                });
+            }
         };
         let request = llm::Request {
             to: &to,
-            system: &tools.system,
+            system: &system,
             tools: &tools.specs,
             history: &history,
         };
         let reply = tokio::select! {
-            r = llm::send(request, &mut on_text) => r?,
+            r = llm::send(request, &mut on) => r?,
             _ = stop.wait_for(|v| *v) => {
                 let text = chat.settle();
                 chat.update(|l| {
@@ -461,7 +482,7 @@ async fn answer(
         }
         let mut results = vec![];
         for call in reply.calls {
-            let out = run_tool(&s, &chat, tools, &call, &mut stop).await;
+            let out = run_tool(&s, &chat, tools, &call, asked_at, &mut stop).await;
             results.push((call, out));
         }
         chat.update(|l| {
@@ -485,6 +506,7 @@ async fn run_tool(
     chat: &Chat,
     tools: &Tools,
     call: &Call,
+    asked_at: f64,
     stop: &mut watch::Receiver<bool>,
 ) -> Output {
     if *stop.borrow() {
@@ -506,8 +528,14 @@ async fn run_tool(
             }
         });
     };
+    let plans = Plans::of(call);
     let done = tokio::select! {
-        out = tools.run(call, on_jobs) => Some(out),
+        out = async {
+            match plans.too_early(s, asked_at) {
+                Some(no) => Output::error(no),
+                None => tools.run(call, on_jobs).await,
+            }
+        } => Some(out),
         _ = stop.wait_for(|v| *v) => None,
     };
     if done.is_none() {
@@ -522,6 +550,12 @@ async fn run_tool(
         Some(o) => (ToolState::Done, o),
         None => (ToolState::Stopped, Output::error(STOPPED)),
     };
+    if now == ToolState::Done && plans.writes {
+        let id = chat.state.lock().unwrap().saved.id.clone();
+        if let Err(e) = super::projects::planned_in(s, &plans.project, &id) {
+            tracing::error!("chat: {}", e.1);
+        }
+    }
     chat.edit(at, |i| {
         if let Item::Tool {
             state,
@@ -540,6 +574,42 @@ async fn run_tool(
     out
 }
 
+/// What a call does to a film's plan.
+#[derive(Default)]
+struct Plans {
+    project: String,
+    writes: bool,
+    approves: bool,
+}
+
+impl Plans {
+    fn of(call: &Call) -> Self {
+        let Ok(i) = &call.input else {
+            return Self::default();
+        };
+        if call.name != "project_update" {
+            return Self::default();
+        }
+        let given = |k: &str| i.get(k).is_some_and(|v| !v.is_null());
+        Self {
+            project: i.get("id").and_then(Value::as_str).unwrap_or("").into(),
+            writes: given("plan") || given("plan_patch"),
+            approves: i.get("approve") == Some(&json!(true)),
+        }
+    }
+
+    /// Approving is the person's: they must have written since the plan last changed.
+    fn too_early(&self, s: &Shared, asked_at: f64) -> Option<&'static str> {
+        let changed = self
+            .approves
+            .then(|| super::projects::unapproved_since(s, &self.project))??;
+        (changed > asked_at).then_some(
+            "The person has not seen this plan yet. End your reply here: the page shows them \
+             the plan with an Approve button.",
+        )
+    }
+}
+
 /// What a model's signed reasoning depends on. A hash: the key must not end up in a chat.
 fn fingerprint(to: &Active, tools: &Tools) -> String {
     let mut h = Sha256::new();
@@ -547,6 +617,7 @@ fn fingerprint(to: &Active, tools: &Tools) -> String {
         h.update(part.as_bytes());
         h.update([0]);
     }
+    h.update([to.web as u8]);
     for t in &tools.specs {
         h.update(json!([t.name, t.description, t.schema]).to_string());
     }

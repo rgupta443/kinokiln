@@ -7,10 +7,11 @@ description: Make a finished film of about one minute locally with Kinokiln - a 
 
 A film is **13-17 generated shots of 2-6 s** that tell one story. Expect 30-40 minutes of
 machine time: about 5 minutes for voice, music and stills, 25-30 for the clips (about 90 s
-for 4 s), and seconds to assemble. Tell the user that before starting.
+for 4 s), and seconds to assemble.
 
-The user decides twice, both times before the slow part: which story (step 1), and whether
-the rough cut works (step 3).
+**The user decides once: they approve a plan.** Steps 1 and 2 end with that plan. Until it is
+approved Kinokiln makes only sample pictures for the project; after it, make everything through
+to the finished film without asking again, and stop only for a failure you cannot fix.
 
 Do not swap shots for moving stills to save time unless the user asks for a faster, cheaper
 film: a mix of four 3 s shots, seven moving stills and animated titles takes about ten
@@ -36,7 +37,8 @@ draft.
    - CHOICE: what they do that costs them something, or that they have never done before.
    - CHANGE: what is different in the last shot from the first, visible with the sound off.
    - DETAIL: the researched fact it hangs on.
-   Show them to the user with the one you would make, and let them choose.
+   Choose the strongest yourself and say in a line why. Keep the other two in the project's
+   `notes`, to offer if the user does not like it.
 3. **Script.** Join beats with "but" or "so", never "and then". 35-60 spoken words. The voice
    says what the picture cannot (what it used to be like, what he does not admit), never what
    it shows. Leave the turn silent: 3-6 s with no voice. Give a character one spoken line if
@@ -50,7 +52,9 @@ draft.
    - Would any line survive in a film about something else? Cut or replace it.
    - Is any shot there only because it is pretty? Is any beat told twice?
 
-## 2. Shot list, then stills
+## 2. The plan
+
+Write the shot list:
 
 - Shots of different lengths: 2 s for a detail or a reaction, 3-4 s for an action, 5-6 s for
   the turn and the ending. Equal lengths feel like a slideshow.
@@ -68,9 +72,30 @@ draft.
 - Small, slow action: a look, a breath, a slow walk, a smile. Fast action breaks faces.
   Show the start and the end of a big action (a hand on the shutter; the shutter closed).
 
-Choose a short project name now ("the-ring") and pass it as `project` on every call from here
-to the final cut, retakes included. The user watches the draft fill up in the gallery, and
-its pieces are put away once the film is rendered.
+Then save it all and ask:
+
+1. `project_update(id="The Ring", plan={...})`: `idea`, `research` (each fact with the address
+   of its page), `characters`, `look` (style, colours, fonts), `shots` (seconds, picture, says,
+   text, made_as), `voice`, `music`, `minutes` of machine time. The name becomes the project's
+   id ("the-ring"): pass it as `project` on every call from here to the final cut, retakes
+   included.
+2. Make one picture of each character and one of the look with `project` set (8 at most), save
+   the characters, and put the pictures in the plan with `plan_patch`
+   (`/characters/0/picture`, `/characters/0/character`, `/look/picture`): that does not ask
+   again.
+3. Show the plan in the chat or terminal: the idea, the script line by line with seconds, the
+   look, the voice and music, the time it takes, and the gallery link, where it can be read and
+   edited. Ask "Shall I make it?" and **stop**.
+4. If they want changes, `plan_patch` them and show what changed. Fonts, colours, words and
+   music are theirs to choose; never argue for a default.
+5. When they say yes, `project_update(id, approve=true)`. If they approved in the gallery it is
+   already recorded. Either way read the plan again with `projects_list(id)`: they may have
+   edited it, and what it says now is what to make.
+
+A change of story after that goes into the plan too, and asks again. Small repairs (a new seed,
+a shot half a second shorter) do not belong in the plan.
+
+## 3. Voice, music and stills
 
 Queue them together with `wait_s: 0`, then `jobs_wait`:
 - `speech_generate` for each line, one voice; `music_generate` a little longer than the
@@ -94,15 +119,16 @@ Check each still against the character's
 reference: face, hair, clothes, number of people, hands, and objects that float. A flaw in
 the still stays in the clip. A still costs about 15 s, a clip about 90 s.
 
-## 3. Rough cut
+## 4. Rough cut
 
 `video_assemble(project=..., timeline=...)` with the stills (`motion: "none"`), each for its
 shot's length, the voice lines and the music: seconds to render, and the first time the story
-can be judged. **Stop and show it to the user.** Changing a line, a shot or the order costs
-seconds now and half an hour after the clips. Later replace each still with its clip in the
+can be judged. Judge it yourself, with the critic's questions: fixing a still, a length or the
+order costs seconds now and half an hour after the clips. Do not stop to ask: the plan is
+approved. Later replace each still with its clip in the
 same project (`patch`).
 
-## 4. Clips
+## 5. Clips
 
 Before queuing, check that the Mac is on its charger (`pmset -g batt`): 15 clips used about
 half a battery. Kinokiln keeps it from idling to sleep while there are jobs; the lid must stay
@@ -126,7 +152,7 @@ Look at several frames of every clip, the last second included, with
 character turns. If the first part is clean, use it with `out_s` and `speed: 0.5`;
 otherwise render again with a new seed or `static`.
 
-## 5. Final cut
+## 6. Final cut
 
 The rough cut's project with clips for stills, 1080p, 24 fps:
 - Every clip `mute: true`, cut to its shot's length, hard cuts. For a talking clip put its

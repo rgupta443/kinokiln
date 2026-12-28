@@ -2285,6 +2285,81 @@ async fn a_project_collects_its_pieces_and_puts_them_away() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_film_waits_for_its_plan_to_be_approved() {
+    let e = env().await;
+    let update = async |body: Value| {
+        let r = e.client.patch_value("/api/projects/the-ring", &body).await;
+        r.map(|v| v["project"]["plan"].clone())
+            .map_err(|e| format!("{e:#}"))
+    };
+    let picture = json!({ "kind": "image.generate", "engine": "fake", "project": "the-ring",
+        "wait_s": 30, "params": { "prompt": "x", "width": 320, "height": 192, "steps": 1 } });
+    let clip = json!({ "kind": "video.generate", "engine": "fake-video", "project": "the-ring",
+        "params": { "prompt": "x", "width": 320, "height": 192, "duration_s": 1 } });
+    let film = json!({ "kind": "video.assemble", "params": { "project": "the-ring",
+        "timeline": { "clips": [{ "color": "#101010", "duration_s": 1 }] } } });
+    let post = async |body: &Value| {
+        let r = e.client.post_value("/api/jobs", body).await;
+        r.map(|_| ()).map_err(|e| format!("{e:#}"))
+    };
+
+    let shots = json!([{ "seconds": 3, "picture": "A ring on a table", "says": "It was hers." }]);
+    let plan = json!({ "idea": "A ring comes back.", "shots": shots });
+    let both = update(json!({ "plan": plan, "approve": true })).await;
+    assert!(both.unwrap_err().contains("show it to the person"));
+    let saved = update(json!({ "plan": plan })).await.unwrap();
+    assert_eq!(saved["status"], "waiting");
+    assert_eq!(saved["seconds"], 3.0);
+
+    // Only samples, and only a few.
+    for body in [&clip, &film] {
+        let no = post(body).await.unwrap_err();
+        assert!(no.contains("waiting for the person's approval"), "{no}");
+    }
+    let one_off = json!({ "kind": "video.generate", "engine": "fake-video",
+        "params": { "prompt": "x", "width": 320, "height": 192, "duration_s": 1 } });
+    post(&one_off).await.unwrap();
+    for _ in 0..8 {
+        post(&picture).await.unwrap();
+    }
+    assert!(post(&picture).await.unwrap_err().contains("8 sample"));
+
+    // Changes asked for, made, and approved as they were read.
+    let asked = update(json!({ "ask": "Say it softer" })).await.unwrap();
+    assert_eq!(
+        (&asked["status"], &asked["asked"]),
+        (&json!("changes"), &json!("Say it softer"))
+    );
+    assert!(post(&clip).await.unwrap_err().contains("Say it softer"));
+    let says = |v: &str| {
+        json!({ "plan_patch":
+        [{ "op": "replace", "path": "/shots/0/says", "value": v }] })
+    };
+    let next = update(says("Once, it was hers.")).await.unwrap();
+    assert_eq!(next["status"], "waiting");
+    let old = json!({ "approve": true, "seen": saved["written_at"] });
+    assert!(update(old).await.unwrap_err().contains("just changed"));
+    let yes = json!({ "approve": true, "seen": next["written_at"] });
+    let approved = update(yes).await.unwrap();
+    assert_eq!(approved["status"], "approved");
+    assert_eq!(
+        approved["progress"][0]["made"], 0,
+        "samples are not progress"
+    );
+    post(&clip).await.unwrap();
+    post(&film).await.unwrap();
+
+    // An estimate is a detail; new words need a new yes.
+    let detail = json!({ "plan_patch": [{ "op": "add", "path": "/minutes", "value": 5 }] });
+    assert_eq!(update(detail).await.unwrap()["status"], "approved");
+    let bad = update(json!({ "plan_patch": [{ "op": "remove", "path": "/shots/0" }] })).await;
+    assert!(bad.unwrap_err().contains("needs its shots"));
+    assert_eq!(update(says("Hers.")).await.unwrap()["status"], "waiting");
+    assert!(post(&film).await.is_err());
+    e.daemon.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn drafts_end_to_end() {
     let e = env().await;
     let (server_io, client_io) = tokio::io::duplex(1 << 20);
