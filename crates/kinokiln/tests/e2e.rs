@@ -1735,6 +1735,54 @@ const MOTION_SCENE: &str = r##"<!doctype html>
   });
 </script></body></html>"##;
 
+/// The example film that uses every ready-made block draws in each frame shape without a
+/// script error or a missing file, and a block's mistakes are reported in words.
+#[tokio::test(flavor = "multi_thread")]
+async fn ready_made_blocks() {
+    if kinokiln::motion::chrome::find(None).is_none() {
+        eprintln!("skipped: no Chrome, Chromium, Edge or Brave to render with");
+        return;
+    }
+    let e = env().await;
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.claude/skills/kinokiln-motion/example/blocks.html");
+    let page = std::fs::read_to_string(&example).unwrap();
+    let still = |scene: std::path::PathBuf, w: u32, h: u32, at: Value| {
+        let client = &e.client;
+        async move {
+            client
+                .post_value(
+                    "/api/motion/stills",
+                    &json!({ "scene": scene, "times_s": at, "width": w, "height": h }),
+                )
+                .await
+        }
+    };
+    let every = json!([2.5, 4.0, 6.5, 10.0, 13.0, 16.0, 19.8, 22.5, 29.5]);
+    for (w, h) in [(1280, 720), (720, 1280), (720, 720)] {
+        let v = still(example.clone(), w, h, every.clone()).await.unwrap();
+        assert_eq!(v["duration_s"], 30.0, "{w}x{h}: {}", v["warnings"]);
+        assert_eq!(v["warnings"], json!([]), "{w}x{h}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    for (from, to, want) in [
+        ("value: 68", "value: 168", "0 to 100"),
+        ("value: 3.1", "value: -3.1", "0 or more"),
+        ("|| \"ink\"", "|| \"inky\"", "there are ink, paper"),
+        (
+            "content: \"#app\"",
+            "content: \"#nope\"",
+            "nothing matches #nope",
+        ),
+    ] {
+        assert!(page.contains(from), "{from}");
+        let scene = dir.path().join("scene.html");
+        std::fs::write(&scene, page.replace(from, to)).unwrap();
+        let err = still(scene, 640, 360, json!([1.0])).await.unwrap_err();
+        assert!(format!("{err:#}").contains(want), "{from}: {err:#}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn motion_end_to_end() {
     if kinokiln::motion::chrome::find(None).is_none() {

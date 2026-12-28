@@ -55,7 +55,7 @@ One HTML page, with its CSS, script, fonts and images beside it. The kit is alre
 there as `K`: no script tag is needed. `example/scene.html` in this skill's folder is a
 working 12 s film to start from (render it once to see the pieces move). `example/title.html`
 is a title with a 3D camera and parallax; `example/cards.html` is a data card and a chapter
-card with a wipe between them.
+card with a wipe between them. `example/blocks.html` shows every ready-made block.
 
 For depth, stack `.layer` elements inside one `world` element, give each a `K.depth`, and
 move the camera with `K.cam3`. Backgrounds need to reach past the frame (`inset: -15%` or
@@ -125,6 +125,48 @@ Rules that make a scene render correctly:
 | `K.type(el, text, k)`, `K.count(el, a, b, k, fmt)` | typed text, counting numbers |
 | `K.video(el, seconds)` | show that frame of a `<video>` (a screen recording inside the scene) |
 | `K.tc(ms)`, `K.rng(seed)`, `K.rel(el, root)`, `K.$`, `K.$$` | timecode, repeatable randomness, measuring, selecting |
+
+### Ready-made blocks
+
+`B` is there beside `K`: finished, animated pieces to use instead of drawing the same
+things again. Set the look once, build each block in the film's setup, and draw it from its
+scene. `example/blocks.html` uses all of them in 30 s, in any frame shape.
+
+```js
+K.film(8000, () => {
+  B.theme("paper", { accent: "#c2452d", display: '"Brand Serif", serif' });
+  const intro = B.title("#intro", { kicker: "Field notes", text: "Why the sea <em>comes and goes</em>", until: 3900 });
+  const chart = B.bars("#data", { title: "High water, in metres", note: "Source: harbour office",
+    data: [{ label: "Wed", value: 4.2 }, { label: "Thu", value: 4.9, on: true }] });
+  const cut = B.transition("#cuts", { kind: "panel", at: 4000 });   // #cuts: last in the page
+  K.scene("#intro", 0, 4000, (u) => intro(u));
+  K.scene("#data", 4000, 8000, (u) => chart(u));
+  K.scene(cut.el, 3650, 4350, (_, t) => cut(t));                    // at ± half its `dur`
+});
+```
+
+| | |
+|---|---|
+| `B.theme(look, brand)` | first: `ink`, `paper`, `clean` or `poster`, with the brand's `bg`, `ink`, `muted`, `panel`, `line`, `accent` (`#rrggbb`), `font`, `display`, `weight`, `track` over it. The page can use them too: `var(--b-accent)` |
+| `B.title` | `text`, `kicker`, `sub`, `align: "center"`, `size` (1 is 118 px), `beats` (ms, one per word) |
+| `B.lowerThird` | `name`, `role` |
+| `B.bars` | `data: [{label, value, on}]`, `title`, `note`, `fmt`; `rows: true` for long labels and vertical films. Always from zero |
+| `B.line` | `data: [{label, value}]`, `title`, `note`, `fmt`, `min`, `max`, `dur`; the value follows the line |
+| `B.share` | `value` (a percentage) as a ring, `label`, `title`, `note` |
+| `B.stat` | `value`, `label`, `prefix`, `suffix`, `from`, `fmt`, `note`, `align` |
+| `B.steps` | `items: ["..."]` or `[{text, more}]`, `title`, `beats`, `focus: true` (earlier ones dim), `plain: true` (no numbers) |
+| `B.captions` | `lines: [{text, start_s, end_s}]`; `style: "words"` (lights up word by word) or `"boxed"` |
+| `B.phone`, `B.browser` | `content`: an `<img>`, `<video>` or interface already in the page, by selector; `turn` (degrees); `url` and `ratio` for the browser. `.screen` on the result is its screen |
+| `B.logo` | `mark` (selector), `name`, `line`, `cta` |
+| `B.transition` | `at` (film ms of the cut), `kind`: `panel`, `blinds`, `iris`, `flash`; `dur`, `from: "right"` |
+
+All but `theme` and `transition` take `at` (arrives, ms in the scene), `until` (has left) and
+`box: {x, y, w, h}` in page pixels; without a box a block fills the frame inside its
+margins, so give boxes to two that share a scene. A block sizes itself for 16:9, 1:1 and
+9:16. Use at most two kinds of transition in a film, and plain cuts for most cuts. Blocks
+are a start: brand them with `B.theme`, restyle `.kb-...` in the page's CSS, and draw the
+film's one signature moment yourself. Chart numbers must come from the user or a source
+named in `note`.
 
 ### Real footage in a scene
 

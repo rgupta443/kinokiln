@@ -65,7 +65,8 @@ takes about 4 s. Text is drawn in Rust with the macOS fonts, so any ffmpeg build
 product demo, a launch video, animated titles, charts or interface, with exact text and the
 product's own fonts and colours, which video models cannot do. The page draws any moment
 from the time alone (a small kit, `K`, supplies easing, springs, word reveals, pointer
-paths, camera moves and scenes), and headless Chrome captures every frame on four pages at
+paths, camera moves and scenes; ready-made blocks, `B`, supply titles, charts, captions,
+phone and browser frames, transitions and endings in the film's look), and headless Chrome captures every frame on four pages at
 once; six captures across each frame's shutter are averaged into motion blur, and frames
 where nothing moves are captured twice instead. A 42 s film at 1080p takes about 2.5
 minutes. `stills_at` returns chosen moments as one sheet in two or three seconds, which
