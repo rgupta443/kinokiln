@@ -56,6 +56,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/characters/{id}", get(get_character))
         .route("/api/projects", get(list_projects))
         .route("/api/projects/{id}", get(get_project).patch(update_project))
+        .route("/api/assets/upload", post(upload_asset))
+        .route("/api/study", post(study))
         .route("/api/events", get(events))
         .route("/api/shutdown", post(shutdown))
         .merge(chat::routes())
@@ -462,6 +464,85 @@ async fn import_asset(State(s): State<AppState>, Json(b): Json<ImportBody>) -> A
     .map_err(|e| ApiError::bad(format!("{e:#}")))?;
     s.emit_asset(&asset);
     Ok(Json(json!({ "asset": asset })))
+}
+
+#[derive(Deserialize)]
+struct UploadQuery {
+    name: String,
+}
+
+/// A file dropped on the page, sent as the request's body: a browser does not say where a
+/// file is, so it cannot be imported by its path.
+async fn upload_asset(
+    State(s): State<AppState>,
+    Query(q): Query<UploadQuery>,
+    body: axum::body::Body,
+) -> ApiResult<Value> {
+    use futures::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    const MAX: u64 = 4 << 30;
+    // Only the file's own name, whatever it was sent as.
+    let name = std::path::Path::new(&q.name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.starts_with('.') && n.len() <= 200)
+        .ok_or_else(|| ApiError::bad("the file needs a name"))?
+        .to_string();
+    let dir = s
+        .paths
+        .tmp()
+        .join(format!("upload-{}", ulid::Ulid::generate()));
+    // Removed however this ends, also when the page goes away half way.
+    struct Gone(std::path::PathBuf);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let gone = Gone(dir.clone());
+    let path = dir.join(&name);
+    let io = |e: std::io::Error| ApiError::from(anyhow::Error::from(e));
+    tokio::fs::create_dir_all(&dir).await.map_err(io)?;
+    let mut file = tokio::fs::File::create(&path).await.map_err(io)?;
+    let mut size = 0;
+    let mut chunks = body.into_data_stream();
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.map_err(|e| ApiError::bad(format!("the file did not arrive: {e}")))?;
+        size += chunk.len() as u64;
+        if size > MAX {
+            return Err(ApiError::bad("files of up to 4 GB can be added here"));
+        }
+        file.write_all(&chunk).await.map_err(io)?;
+    }
+    file.flush().await.map_err(io)?;
+    drop(file);
+    let shared = s.clone();
+    let title = std::path::Path::new(&name)
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned());
+    let asset = tokio::task::spawn_blocking(move || {
+        let _gone = gone;
+        shared.library.import(&path, title, vec![])
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow::anyhow!("upload task: {e}")))?
+    .map_err(|e| ApiError::bad(format!("{name} could not be added: {e:#}")))?;
+    s.emit_asset(&asset);
+    Ok(Json(json!({ "asset": asset })))
+}
+
+#[derive(Deserialize)]
+struct StudyBody {
+    video: String,
+}
+
+async fn study(State(s): State<AppState>, Json(b): Json<StudyBody>) -> ApiResult<Value> {
+    // A file is copied into the library first, which can take a moment.
+    let shared = s.clone();
+    let v = tokio::task::spawn_blocking(move || super::study::study(&shared, &b.video))
+        .await
+        .map_err(|e| ApiError::from(anyhow::anyhow!("study task: {e}")))??;
+    Ok(Json(v))
 }
 
 #[derive(Deserialize)]

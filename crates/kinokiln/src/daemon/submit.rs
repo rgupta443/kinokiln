@@ -40,6 +40,8 @@ enum Plan {
     Assemble,
     /// A scene page rendered by the daemon with headless Chrome, queued like any job.
     Motion,
+    /// A video fetched and measured by the daemon, queued like any job.
+    Study,
 }
 
 /// Queue a job. One made for a project that does not exist yet starts it, as a draft that
@@ -104,6 +106,7 @@ fn queue(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
         "engine.pull" => Plan::Pull,
         "video.assemble" => Plan::Assemble,
         "video.motion" => Plan::Motion,
+        "video.study" => Plan::Study,
         other => return Err(ApiError::bad(format!("unknown job kind {other:?}"))),
     };
     if !req.characters.is_empty() && !matches!(plan, Plan::Engine { .. }) {
@@ -290,6 +293,12 @@ fn queue(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
         }
         Plan::Motion => {
             super::motion::prepare(shared, &req, &mut job)?;
+            shared.store.insert_job(&job)?;
+            shared.wake();
+            shared.emit_job(&job.id);
+        }
+        Plan::Study => {
+            super::study::prepare(shared, &req, &mut job)?;
             shared.store.insert_job(&job)?;
             shared.wake();
             shared.emit_job(&job.id);

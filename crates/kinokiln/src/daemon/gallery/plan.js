@@ -238,7 +238,7 @@ function renderPlan() {
   const ref = d.reference;
   const body = [
     part("Idea", writing("/idea", "The idea", { needed: true })),
-    ref ? part("Learned from", el("p", {}, source(ref.source)),
+    ref ? part("Learned from", ref.asset ? el("button", { onclick: () => attempt(() => openAsset(ref.asset)) }, "Watch it") : "", " ", source(ref.source),
       ref.works ? el("div", { class: "plan-two" }, el("div", {}, el("h4", {}, "Why it works"), el("ul", {}, ref.works.map((w) => el("li", {}, w)))),
         ref.takes ? el("div", {}, el("h4", {}, "What this film takes from it"), el("ul", {}, ref.takes.map((w) => el("li", {}, w)))) : "") : "") : "",
     d.characters ? part("Characters", el("div", { class: "plan-cast" }, d.characters.map((c, i) => el("div", { class: "plan-role" },

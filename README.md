@@ -94,6 +94,10 @@ what was made:
   a few sample pictures can be made for it. Then the page shows how far the pictures, clips,
   voice, music and film are. In a terminal the agent shows you the same plan, and you answer it
   there. Single pictures and clips need no approval.
+- **Learn from a reel.** Paste the link of a reel or video in the box at the bottom, or drop its
+  file on the page (in a terminal, give the agent the link or the file). Kinokiln measures its
+  shots, pace and words on this Mac, and the plan borrows how it is built, with a new story and new
+  characters. Links need `brew install yt-dlp`, and private posts do not work; a file always does.
 - If an agent in a terminal wrote the plan and you approve it on the page, tell that agent to go
   on: a page cannot wake it. Or press **Make it here in the chat**.
 - A project starts as a **draft** in the sidebar with the first thing made for it, and its page
@@ -398,7 +402,7 @@ If the page does not open, for example after restarting the Mac, start the studi
 - It goes on working if you close the page. **Stop** ends the reply and cancels what it is making.
 - To start from something you made, open it and choose **Change it** or another
   next step. To use a file from
-  elsewhere on the Mac, give the chat its full path.
+  elsewhere on the Mac, drop it on the page or add it with the **+** button.
 - **Choose the AI** from the menu in the box at the bottom, or at the top of the chat. It lists the
   models of every service you have connected, so you can move between Claude, OpenAI and a local
   model in one click, without pasting a key again. "Settings" beside it is for keys and credit.

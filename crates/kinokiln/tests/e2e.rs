@@ -2360,6 +2360,79 @@ async fn a_film_waits_for_its_plan_to_be_approved() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_video_is_studied_shot_by_shot() {
+    let e = env().await;
+    let (server_io, client_io) = tokio::io::duplex(1 << 22);
+    let server = KinokilnMcp::new(e.paths.clone(), false);
+    tokio::spawn(async move {
+        let running = server.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let client = ().serve(client_io).await.unwrap();
+    let study = async |video: &str| {
+        let a = args(json!({ "video": video, "wait_s": 60 }));
+        let call = CallToolRequestParams::new("video_study").with_arguments(a);
+        client.call_tool(call).await.unwrap()
+    };
+    // A card, something moving, a card: cuts at 1 s and 2.5 s.
+    let clip = e.paths.tmp().join("reel.mp4");
+    std::fs::create_dir_all(e.paths.tmp()).unwrap();
+    let graph = "color=red:s=180x320:r=30:d=1[a];testsrc2=s=180x320:r=30:d=1.5[b];\
+                 color=blue:s=180x320:r=30:d=1[c];[a][b][c]concat=n=3:v=1:a=0,format=yuv420p";
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", graph])
+        .args(["-f", "lavfi", "-i", "sine=d=3.5", "-shortest"])
+        .arg(&clip)
+        .status();
+    assert!(made.unwrap().success());
+
+    // Dropped on the page first, as its bytes; the same file is not kept twice.
+    let bytes = std::fs::read(&clip).unwrap();
+    let info: Value =
+        serde_json::from_slice(&std::fs::read(e.paths.daemon_json()).unwrap()).unwrap();
+    let base = format!("http://127.0.0.1:{}", info["port"]);
+    let up = reqwest::Client::new()
+        .post(format!("{base}/api/assets/upload?name=../My%20reel.mp4"))
+        .header("origin", &base)
+        .body(bytes)
+        .send()
+        .await
+        .unwrap();
+    let up: Value = up.json().await.unwrap();
+    assert_eq!(up["asset"]["title"], "My reel", "{up}");
+    let id = up["asset"]["id"].as_str().unwrap();
+
+    let r = study(clip.to_str().unwrap()).await;
+    let v = text_of(&r);
+    assert_eq!(v["asset_id"], id, "{v}");
+    let shots = v["shots"].as_array().unwrap();
+    assert_eq!(shots.len(), 3, "{v}");
+    let near = |x: &Value, y: f64| (x.as_f64().unwrap() - y).abs() < 0.05;
+    assert!(
+        near(&shots[1]["at_s"], 1.0) && near(&shots[2]["at_s"], 2.5),
+        "{v}"
+    );
+    assert_eq!(shots[0]["movement"], "still");
+    assert_ne!(shots[1]["movement"], "still");
+    assert_eq!(v["pace"]["cuts_in_first_3_s"], 2);
+    let pictures = r.content.iter().filter(|c| c.as_image().is_some()).count();
+    assert_eq!(pictures, 1, "one sheet of nine frames");
+    // Asked again, it is known.
+    let jobs = e.client.get_value("/api/jobs").await.unwrap()["jobs"].clone();
+    assert_eq!(text_of(&study(id).await), v);
+    let after = e.client.get_value("/api/jobs").await.unwrap()["jobs"].clone();
+    assert_eq!(
+        jobs.as_array().unwrap().len(),
+        after.as_array().unwrap().len()
+    );
+
+    for no in ["http://localhost/x", "file:///etc/hosts"] {
+        assert_eq!(study(no).await.is_error, Some(true), "{no}");
+    }
+    e.daemon.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn drafts_end_to_end() {
     let e = env().await;
     let (server_io, client_io) = tokio::io::duplex(1 << 20);

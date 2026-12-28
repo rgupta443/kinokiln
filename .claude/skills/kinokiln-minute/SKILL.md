@@ -1,6 +1,6 @@
 ---
 name: kinokiln-minute
-description: Make a finished film of about one minute locally with Kinokiln - a story, narrated explainer or character film with one recurring character, in which every shot is generated video, with voice-over, music, titles and captions. Takes about 30-40 minutes of machine time. Use when the user asks for a one-minute video, a short film, a narrated story, a 45-75 second reel or explainer with a consistent character, or a complete video from one idea, rather than a single clip.
+description: Make a finished film of about one minute locally with Kinokiln - a story, narrated explainer or character film with one recurring character, in which every shot is generated video, with voice-over, music, titles and captions. Takes about 30-40 minutes of machine time. Use when the user asks for a one-minute video, a short film, a narrated story, a 45-75 second reel or explainer with a consistent character, a complete video from one idea, or a new film built like a reel or video they give (a link or a file), rather than a single clip.
 ---
 
 # A one-minute film
@@ -19,6 +19,29 @@ minutes.
 
 Other skills hold the detail: `kinokiln-characters`, `kinokiln-video`, `kinokiln-motion`,
 `kinokiln-edit`, `kinokiln-audio`.
+
+## 0. When there is a reel or video to learn from
+
+`video_study(video=<link or file>)` returns every shot with its length, movement and words, and
+frames to look at. If a link cannot be fetched (private, or a sign-in is needed), ask for the
+file. Then work out:
+
+- **Why it works**, in three to five points: what the first two seconds promise, where the turn
+  is, how the pace changes, what repeats, how picture, words and text on screen share the work.
+  Point at shots and seconds. `assets_get(frames_at=[...])` shows a moment larger.
+- **How each shot is filmed**: size, angle, how the camera moves (compare its three frames).
+- **The skeleton**: hook, set-up, turn, payoff, each with its share of the length and its shots'
+  lengths.
+
+Take the skeleton, the pace and the kinds of shot. **Never copy** the story, the words, the
+people, a brand, a recognisable place or the music, and never recreate a real person from it: a
+new story, new characters, new words, new music. If the user asks for "the same", say this in a
+line and go on with a new story. Put what you found in the plan's `reference` (`source`,
+`asset`, `works`, `takes`), and match the shots' lengths in `shots`. The video itself never goes
+into the film.
+
+Say what cannot be matched: nobody has heard the music, and local video models handle fast or
+complicated movement worse than a camera or an animation studio.
 
 ## 1. Find the story (no GPU)
 

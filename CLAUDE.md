@@ -51,6 +51,9 @@ interface through the `kinokiln` MCP server.
     real footprint (`Probe`; `Scripted` in tests).
   - `daemon/submit.rs` - request -> job (engine choice, licence gating, params, seed).
   - `daemon/characters.rs` - saving characters; turning them into references + prompt text.
+  - `daemon/study.rs` - `video.study` jobs (`video_study`): fetching a link with yt-dlp, cuts and
+    movement with ffmpeg; the words come from an `audio.transcribe` job queued after it. Asking
+    again for the same video returns what is known.
   - `plan.rs` - a film's plan (the MCP schema of `project_update(plan=...)`). `daemon/projects.rs`
     holds the rule: a project whose plan is not approved gets only a few sample pictures
     (`may_make`, called from `submit`), and changing what the plan says asks again. The page's

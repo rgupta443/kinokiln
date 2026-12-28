@@ -12,6 +12,10 @@ What will be 0.1.0, the first public release. How it is coming together:
   project's page, colours and fonts included, and press Approve, or say so in the terminal.
   Until then Kinokiln makes only a few sample pictures for it; afterwards it makes the whole film
   without asking again, and the page shows how far each step is.
+- **Learn from a reel or video**: paste a link, or drop a file on the page. Kinokiln finds the
+  cuts, the pace, the movement and the words, the agent says why it works, and plans a new film
+  with that structure: a new story and new characters, never a copy. Links need `yt-dlp`.
+- Files can be dropped anywhere on the page, or added with the + button, to use them in the chat.
 - **The chat can search the web** with Claude and OpenAI, to research a film. It shows its
   sources, counts the cost, and can be turned off in its settings.
 - **Ready-made blocks for motion graphics**: titles, lower thirds, bar, line and ring charts, big

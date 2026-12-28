@@ -138,8 +138,25 @@ impl Tools {
     async fn run_mcp(
         &self,
         name: &str,
-        mut input: Map<String, Value>,
+        input: Map<String, Value>,
         on_jobs: impl Fn(Vec<String>),
+    ) -> Output {
+        let mut out = self.run_once(name, input.clone(), &on_jobs).await;
+        // A study takes two jobs, the cuts and then the words, and is asked for again after.
+        while name == "video_study"
+            && out.text.contains("\"jobs\"")
+            && (!out.error || out.text.contains("audio.transcribe"))
+        {
+            out = self.run_once(name, input.clone(), &on_jobs).await;
+        }
+        out
+    }
+
+    async fn run_once(
+        &self,
+        name: &str,
+        mut input: Map<String, Value>,
+        on_jobs: &impl Fn(Vec<String>),
     ) -> Output {
         if name != "jobs_wait" {
             input.insert("wait_s".into(), json!(0));
