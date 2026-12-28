@@ -147,11 +147,11 @@ K.film(8000, () => {
 
 | | |
 |---|---|
-| `B.theme(look, brand)` | first: `ink`, `paper`, `clean` or `poster`, with the brand's `bg`, `ink`, `muted`, `panel`, `line`, `accent` (`#rrggbb`), `font`, `display`, `weight`, `track` over it. The page can use them too: `var(--b-accent)` |
+| `B.theme(look, changes)` | first: `ink`, `paper`, `clean` or `poster` with anything changed, or `B.theme({...})` for a look of your own. Colours `bg`, `ink`, `muted`, `panel`, `line`, `accent` (`#rrggbb`); `font`, `display` (headlines), `weight`, `track`; `scale` (all sizes), `round` (corners, 0 is square). The page can use them: `var(--b-accent)` |
 | `B.title` | `text`, `kicker`, `sub`, `align: "center"`, `size` (1 is 118 px), `beats` (ms, one per word) |
 | `B.lowerThird` | `name`, `role` |
-| `B.bars` | `data: [{label, value, on}]`, `title`, `note`, `fmt`; `rows: true` for long labels and vertical films. Always from zero |
-| `B.line` | `data: [{label, value}]`, `title`, `note`, `fmt`, `min`, `max`, `dur`; the value follows the line |
+| `B.bars` | `data: [{label, value, on, color}]`, `title`, `note`, `fmt`; `rows: true` for long labels and vertical films. Always from zero |
+| `B.line` | `data: [{label, value}]`, `title`, `note`, `fmt`, `min`, `max`, `dur`, `curve: true`, `area: false`, `grid: false`, `thick`; the value follows the line |
 | `B.share` | `value` (a percentage) as a ring, `label`, `title`, `note` |
 | `B.stat` | `value`, `label`, `prefix`, `suffix`, `from`, `fmt`, `note`, `align` |
 | `B.steps` | `items: ["..."]` or `[{text, more}]`, `title`, `beats`, `focus: true` (earlier ones dim), `plain: true` (no numbers) |
@@ -163,10 +163,20 @@ K.film(8000, () => {
 All but `theme` and `transition` take `at` (arrives, ms in the scene), `until` (has left) and
 `box: {x, y, w, h}` in page pixels; without a box a block fills the frame inside its
 margins, so give boxes to two that share a scene. A block sizes itself for 16:9, 1:1 and
-9:16. Use at most two kinds of transition in a film, and plain cuts for most cuts. Blocks
-are a start: brand them with `B.theme`, restyle `.kb-...` in the page's CSS, and draw the
-film's one signature moment yourself. Chart numbers must come from the user or a source
-named in `note`.
+9:16. Use at most two kinds of transition in a film, and plain cuts for most cuts. Chart
+numbers must come from the user or a source named in `note`.
+
+**The looks are starting points, never a limit.** The user's brand or taste decides:
+- If they name a font, colour or style, use it. If they have not and the film is more than a
+  quick try, say in one line which look you chose and that all of it can change.
+- `font` and `display` take any font installed on this Mac, or a file beside the scene loaded
+  with `@font-face`. Check a still: a misspelt name silently falls back.
+- `look: {...}` on one block changes only that block, with the same keys as `B.theme`:
+  `B.bars("#data", { data, look: { accent: "#7c3aed", font: "Futura", round: 0 } })`.
+- Anything else is CSS in the page, which wins over the blocks': `.kb-head { ... }`,
+  `.kb-bar i { ... }`. If no block is what they want, draw it with `K`.
+- When they ask for a change to a finished film, edit its scene and render again; keep the
+  rest as it was.
 
 ### Real footage in a scene
 

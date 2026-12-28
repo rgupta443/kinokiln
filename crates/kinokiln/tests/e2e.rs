@@ -1764,8 +1764,27 @@ async fn ready_made_blocks() {
         assert_eq!(v["duration_s"], 30.0, "{w}x{h}: {}", v["warnings"]);
         assert_eq!(v["warnings"], json!([]), "{w}x{h}");
     }
+    // A look of one's own, and one block that differs from the film's.
     let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own.html");
+    let changed = page
+        .replace(
+            "B.theme(q.get",
+            "B.theme({ bg: \"#fff0f5\", font: \"Futura\" }, q.get",
+        )
+        .replace(
+            "value: 68",
+            "value: 68, look: { accent: \"#7c3aed\", round: 0 }",
+        );
+    std::fs::write(&own, changed).unwrap();
+    let v = still(own, 640, 360, every).await.unwrap();
+    assert_eq!(v["warnings"], json!([]));
     for (from, to, want) in [
+        (
+            "value: 68",
+            "value: 68, look: { colour: 1 }",
+            "no \"colour\"",
+        ),
         ("value: 68", "value: 168", "0 to 100"),
         ("value: 3.1", "value: -3.1", "0 or more"),
         ("|| \"ink\"", "|| \"inky\"", "there are ink, paper"),

@@ -13,6 +13,10 @@
 // Every block takes `at` (when it arrives, ms in its scene; default 0), `until` (when it has
 // left; default it stays) and `box` ({ x, y, w, h } in page pixels; default a margin inside
 // the frame). Text may contain <em>, <br>, <b>. The function has `el`, the block's element.
+//
+// Nothing about the looks is fixed. `look` on a block changes it for that block alone, with
+// the same keys as `B.theme`; the page's own CSS wins over the blocks'; charts take a colour
+// per value; and a look can be made from nothing with `B.theme({ ... })`.
 
 window.B = (() => {
   const { clamp, lerp, p, tw, ease, pop, set, split, rise, stroke, count } = K;
@@ -43,13 +47,13 @@ window.B = (() => {
   .kb-bars { flex: 1; min-height: 0; display: flex; align-items: stretch; gap: calc(var(--u) * 28); border-bottom: 2px solid var(--b-line); }
   .kb-bar { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
   .kb-bar b { font-size: calc(var(--u) * 36); font-weight: 700; font-variant-numeric: tabular-nums; margin-bottom: calc(var(--u) * 12); }
-  .kb-bar i { display: block; width: 100%; max-width: calc(var(--u) * 190); border-radius: calc(var(--u) * 10) calc(var(--u) * 10) 0 0; background: color-mix(in srgb, var(--b-ink) 24%, var(--b-bg)); }
+  .kb-bar i { display: block; width: 100%; max-width: calc(var(--u) * 190); border-radius: calc(var(--u) * 10 * var(--b-round)) calc(var(--u) * 10 * var(--b-round)) 0 0; background: color-mix(in srgb, var(--b-ink) 24%, var(--b-bg)); }
   .kb .kb-on i { background: var(--b-accent); } .kb .kb-on b { color: var(--b-accent); }
   .kb-labels { display: flex; gap: calc(var(--u) * 28); padding-top: calc(var(--u) * 16); font-size: calc(var(--u) * 26); color: var(--b-muted); flex: none; }
   .kb-labels span { flex: 1 1 0; min-width: 0; text-align: center; line-height: 1.25; }
   .kb-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: calc(var(--u) * 26) calc(var(--u) * 30); align-items: center; font-size: calc(var(--u) * 32); }
   .kb-row { display: flex; align-items: center; gap: calc(var(--u) * 18); }
-  .kb-row i { display: block; height: calc(var(--u) * 50); border-radius: calc(var(--u) * 8); background: color-mix(in srgb, var(--b-ink) 24%, var(--b-bg)); }
+  .kb-row i { display: block; height: calc(var(--u) * 50); border-radius: calc(var(--u) * 8 * var(--b-round)); background: color-mix(in srgb, var(--b-ink) 24%, var(--b-bg)); }
   .kb-row b { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .kb-plot { flex: 1; min-height: 0; max-height: 62vw; position: relative; }
   .kb-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
@@ -61,12 +65,12 @@ window.B = (() => {
   .kb-stat { font-family: var(--b-display); font-weight: var(--b-weight); letter-spacing: var(--b-track); line-height: 1; font-size: calc(var(--u) * 230); font-variant-numeric: tabular-nums; color: var(--b-accent); white-space: nowrap; }
   .kb-steps { display: grid; gap: calc(var(--u) * 34); }
   .kb-step { display: grid; grid-template-columns: calc(var(--u) * 62) minmax(0, 1fr); gap: calc(var(--u) * 28); font-size: calc(var(--u) * 44); line-height: 1.28; }
-  .kb-step > b { display: grid; place-items: center; width: calc(var(--u) * 58); height: calc(var(--u) * 58); border-radius: 50%; background: var(--b-accent); color: var(--b-on); font-size: calc(var(--u) * 28); }
+  .kb-step > b { display: grid; place-items: center; width: calc(var(--u) * 58); height: calc(var(--u) * 58); border-radius: calc(var(--u) * 29 * var(--b-round)); background: var(--b-accent); color: var(--b-on); font-size: calc(var(--u) * 28); }
   .kb-step small { display: block; font-size: calc(var(--u) * 28); color: var(--b-muted); margin-top: calc(var(--u) * 6); }
   .kb-caps { justify-content: flex-end; align-items: center; text-align: center; }
   .kb-cap { font-weight: 700; font-size: calc(var(--u) * 58); line-height: 1.22; max-width: 22em; text-wrap: balance; }
   .kb-cap span { display: inline-block; }
-  .kb-boxed .kb-cap { background: rgb(0 0 0 / 0.78); color: #fff; padding: calc(var(--u) * 10) calc(var(--u) * 26) calc(var(--u) * 14); border-radius: calc(var(--u) * 14); font-size: calc(var(--u) * 46); font-weight: 600; }
+  .kb-boxed .kb-cap { background: rgb(0 0 0 / 0.78); color: #fff; padding: calc(var(--u) * 10) calc(var(--u) * 26) calc(var(--u) * 14); border-radius: calc(var(--u) * 14 * var(--b-round)); font-size: calc(var(--u) * 46); font-weight: 600; }
   .kb-device { align-items: center; }
   .kb-shell { position: relative; flex: none; background: #0b0c0f; box-shadow: 0 calc(var(--u) * 50) calc(var(--u) * 110) rgb(0 0 0 / 0.34), 0 0 0 calc(var(--u) * 2.5) color-mix(in srgb, var(--b-ink) 34%, var(--b-bg)); }
   .kb-screen { position: absolute; overflow: hidden; background: var(--b-panel); }
@@ -75,7 +79,7 @@ window.B = (() => {
   .kb-dot { position: absolute; border-radius: 50%; }
   .kb-logo-mark { height: calc(var(--u) * 170); margin-bottom: calc(var(--u) * 34); display: grid; place-items: center; }
   .kb-logo-mark > * { height: 100%; width: auto; max-width: calc(var(--u) * 700); }
-  .kb-cta { margin-top: calc(var(--u) * 48); padding: calc(var(--u) * 20) calc(var(--u) * 44); border-radius: 99px; background: var(--b-accent); color: var(--b-on); font-weight: 700; font-size: calc(var(--u) * 34); }
+  .kb-cta { margin-top: calc(var(--u) * 48); padding: calc(var(--u) * 20) calc(var(--u) * 44); border-radius: calc(var(--u) * 50 * var(--b-round)); background: var(--b-accent); color: var(--b-on); font-weight: 700; font-size: calc(var(--u) * 34); }
   .kb-cover { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 50; }
   .kb-cover i { position: absolute; display: block; }
   `;
@@ -90,21 +94,36 @@ window.B = (() => {
   }
 
   let unit = 0, made = 0;
-  /** The film's look: a named one ("ink", "paper", "clean", "poster"), with any of `bg`,
-   *  `ink`, `muted`, `panel`, `line`, `accent` (#rrggbb), `font`, `display`, `weight` and
-   *  `track` replaced by the brand's. Call it first; without it blocks use "ink". */
+  const KEYS = ["bg", "ink", "muted", "panel", "line", "accent", "font", "display", "weight", "track", "scale", "round"];
+  /** Set look values on an element: what is inside it follows them. */
+  function dress(el, t, name) {
+    for (const [k, v] of Object.entries(t)) {
+      if (!KEYS.includes(k)) throw new Error(`${name}: a look has no "${k}"; it has ${KEYS.join(", ")}`);
+      if (k === "scale") el.style.setProperty("--u", `${unit * v}px`);
+      else el.style.setProperty(`--b-${k}`, v);
+    }
+    if (t.accent) el.style.setProperty("--b-on", on(t.accent));
+  }
+  /** The film's look: a named one ("ink", "paper", "clean", "poster") with anything replaced,
+   *  or `B.theme({ ... })` for one of your own. Keys: the colours `bg`, `ink` (text), `muted`,
+   *  `panel`, `line`, `accent` (#rrggbb); `font` and `display` (headlines), any font on this
+   *  Mac or loaded with @font-face; `weight` and `track` of headlines; `scale` for all sizes;
+   *  `round` for corners (0 square, 1 as designed). Call it first; without it blocks use "ink". */
   function theme(look = "ink", brand = {}) {
-    if (typeof look === "object") [look, brand] = ["ink", look];
-    if (!LOOKS[look]) throw new Error(`B.theme: no look "${look}"; there are ${Object.keys(LOOKS).join(", ")}`);
-    const t = { ...LOOKS[look], ...brand };
+    if (typeof look === "object") {
+      // A look of one's own: colours not given are mixed from those that are.
+      const { bg = LOOKS.ink.bg, ink = on(bg) === "#fff" ? "#f3f1ec" : "#16181d" } = look, mix = (n) => `color-mix(in srgb, ${ink} ${n}%, ${bg})`;
+      brand = { bg, ink, muted: mix(62), panel: mix(8), line: mix(18), ...look };
+      if (look.font && !look.display) brand.display = look.font;
+      look = "ink";
+    }
+    if (!LOOKS[look]) throw new Error(`B.theme: no look "${look}"; there are ${Object.keys(LOOKS).join(", ")}, or pass your own as an object`);
+    const t = { scale: 1, round: 1, ...LOOKS[look], ...brand };
     unit = Math.min(innerWidth, innerHeight) / 1080;
     const css = document.createElement("style");
     css.textContent = CSS;
     document.head.prepend(css); // the page's own styles win
-    const root = document.documentElement.style;
-    for (const [k, v] of Object.entries(t)) root.setProperty(`--b-${k}`, v);
-    root.setProperty("--b-on", on(t.accent));
-    root.setProperty("--u", `${unit}px`);
+    dress(document.documentElement, t, "B.theme");
     return t;
   }
 
@@ -123,6 +142,7 @@ window.B = (() => {
     if (!host) throw new Error(`B.${name}: nothing matches ${parent}`);
     if (getComputedStyle(host).position === "static") host.style.position = "relative";
     const el = add(host, `kb ${cls}`);
+    if (o.look) dress(el, o.look, `B.${name}: look`);
     const m = (tall() ? 80 : 120) * unit;
     const b = o.box || { x: m, y: tall() ? 200 * unit : m * 0.8, w: innerWidth - 2 * m, h: innerHeight - (tall() ? 460 * unit : m * 1.6) };
     Object.assign(el.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
@@ -185,7 +205,8 @@ window.B = (() => {
     return Math.max(...data.map((d) => d.value)) || 1;
   };
 
-  /** Bar chart from zero: `data` [{ label, value, on }] (`on` picks the bar to notice),
+  /** Bar chart from zero: `data` [{ label, value, on, color }] (`on` picks the bar to
+   *  notice; `color` gives a bar its own),
    *  `title`, `note` (the source), `fmt(v)`. `rows: true` lays the bars on their side,
    *  which suits long labels and vertical films. */
   function bars(parent, o) {
@@ -222,13 +243,15 @@ window.B = (() => {
           b.style.opacity = p(u, when(i), when(i) + 250);
         });
       }
+      el.querySelectorAll("i").forEach((e, i) => o.data[i].color && (e.style.background = o.data[i].color));
       const n = footnote(el, o);
       return (u) => { arrive(h, u, at, 20); paint(u); arrive(n, u, start + 700, 12); };
     });
   }
 
   /** Line chart: `data` [{ label, value }] in order, drawn left to right with the last value
-   *  called out. The scale starts at `min` (default 0) and says so at the left. */
+   *  called out. The scale starts at `min` (default 0) and says so at the left. `curve: true`
+   *  smooths it, `area: false` and `grid: false` leave those out, `thick` is its width. */
   function line(parent, o) {
     const top = checked("line", o.data);
     if (o.data.length < 2) throw new Error("B.line needs at least two points");
@@ -238,13 +261,17 @@ window.B = (() => {
       const min = o.min ?? 0, max = o.max ?? top, last = o.data.at(-1), fmt = o.fmt || plain(last.value);
       const L = 90 * unit, R = 190 * unit, T = 40 * unit, D = 56 * unit;
       const pts = o.data.map((d, i) => [L + ((w - L - R) * i) / (o.data.length - 1), T + (t - T - D) * (1 - (d.value - min) / (max - min || 1))]);
-      const path = pts.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join("");
+      // A smooth curve bends only between its points: it never passes above or below them.
+      const path = pts.map(([x, y], i) => {
+        const [a, b] = pts[i - 1] || [], m = (a + x) / 2;
+        return !i ? `M${x} ${y}` : o.curve ? `C${m} ${b} ${m} ${y} ${x} ${y}` : `L${x} ${y}`;
+      }).join("");
       const base = t - D;
       plot.innerHTML = `<svg viewBox="0 0 ${w} ${t}">
-        ${[0, 0.5, 1].map((k) => `<path d="M${L} ${T + (base - T) * k}H${w - R}" stroke="var(--b-line)" stroke-width="2"/>`).join("")}
+        ${(o.grid === false ? [1] : [0, 0.5, 1]).map((k) => `<path d="M${L} ${T + (base - T) * k}H${w - R}" stroke="var(--b-line)" stroke-width="2"/>`).join("")}
         <clipPath id="kb-clip${++made}"><rect x="0" y="0" width="0" height="${t}"/></clipPath>
-        <path class="kb-area" clip-path="url(#kb-clip${made})" d="${path}L${pts.at(-1)[0]} ${base}L${L} ${base}Z" fill="var(--b-accent)" opacity="0.13"/>
-        <path class="kb-line" d="${path}" fill="none" stroke="var(--b-accent)" stroke-width="${7 * unit}" stroke-linejoin="round" stroke-linecap="round"/>
+        <path class="kb-area" clip-path="url(#kb-clip${made})" d="${path}L${pts.at(-1)[0]} ${base}L${L} ${base}Z" fill="var(--b-accent)" opacity="${o.area === false ? 0 : 0.13}"/>
+        <path class="kb-line" d="${path}" fill="none" stroke="var(--b-accent)" stroke-width="${(o.thick ?? 7) * unit}" stroke-linejoin="round" stroke-linecap="round"/>
         <circle r="${13 * unit}" fill="var(--b-accent)" stroke="var(--b-bg)" stroke-width="${6 * unit}"/></svg>`;
       const say = (html, css, cls = "") => { const s = add(plot, cls, html, "span"); Object.assign(s.style, css); return s; };
       for (const [k, v] of [[0, max], [1, min]]) say(fmt(v), { right: `${w - L + 16 * unit}px`, top: `${T + (base - T) * k - 17 * unit}px` });
@@ -442,10 +469,12 @@ window.B = (() => {
   /** Covers a cut between two scenes at `at` (ms of the film). `kind`: "panel" (a sweep of
    *  the accent), "blinds", "iris" or "flash". Put it in an element on top of the scenes,
    *  with a K.scene of its own over `at` ± `dur` / 2, or call it with the film's time. */
-  function transition(parent, { kind = "panel", at, dur = 700, from = "left" } = {}) {
+  function transition(parent, { kind = "panel", at, dur = 700, from = "left", look } = {}) {
     if (at === undefined) throw new Error("B.transition needs at: the film time of the cut");
     if (!unit) theme();
-    const el = add(K.$(parent), "kb-cover"), a = at - dur / 2, z = at + dur / 2;
+    const el = add(K.$(parent), "kb-cover");
+    if (look) dress(el, look, "B.transition: look");
+    const a = at - dur / 2, z = at + dur / 2;
     const n = { panel: 2, blinds: tall() ? 9 : 7, iris: 1, flash: 1 }[kind];
     if (!n) throw new Error(`B.transition: no kind "${kind}"; there are panel, blinds, iris, flash`);
     const parts = [...Array(n)].map(() => add(el, "", "", "i"));
