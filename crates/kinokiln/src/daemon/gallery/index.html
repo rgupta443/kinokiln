@@ -55,6 +55,18 @@
         </div>
       </div>
 
+      <!-- A project's film: the player, its versions, and its shots in order. -->
+      <section class="film" id="film" aria-label="Film" hidden>
+        <div class="film-top">
+          <div class="film-stage" id="film-stage"></div>
+          <div class="film-about">
+            <div class="film-side" id="film-side"></div>
+            <div class="film-shots" id="film-shots" hidden></div>
+          </div>
+        </div>
+      </section>
+      <div class="starters" id="starters" role="group" aria-label="Start something new" hidden></div>
+
       <div id="groups"></div>
       <div id="more" class="more" hidden>Loading more…</div>
       <p id="empty" class="empty" hidden></p>
@@ -139,17 +151,19 @@
         <p class="prompt" id="d-prompt"></p>
         <div class="rating" id="d-rating" aria-label="Rating"></div>
         <div class="tags" id="d-tags"></div>
+        <div class="row" id="d-steps"></div>
         <div class="row">
-          <button id="d-copy">Copy path</button>
+          <a id="d-save">Download</a>
           <a id="d-open" target="_blank" rel="noopener">Open file</a>
-          <button id="d-chat">Use in chat</button>
           <button id="d-trash" class="danger push"></button>
           <button id="d-purge" class="danger" hidden>Delete permanently…</button>
         </div>
-        <div id="d-lineage"></div>
         <dl id="d-facts"></dl>
+        <div id="d-lineage"></div>
         <details>
-          <summary>Generation parameters</summary>
+          <summary>Technical details</summary>
+          <dl id="d-tech"></dl>
+          <button id="d-copy">Copy path</button>
           <pre id="d-params"></pre>
         </details>
       </section>
@@ -169,6 +183,7 @@
   </dialog>
 
   <script src="/app.js"></script>
+  <script src="/film.js"></script>
   <script src="/chat.js"></script>
 </body>
 </html>

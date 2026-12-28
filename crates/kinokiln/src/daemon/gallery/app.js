@@ -14,12 +14,17 @@ const prefs = Object.assign(
 );
 const savePrefs = () => localStorage.setItem("kinokiln.gallery.prefs", JSON.stringify(prefs));
 
-const address = new URLSearchParams(location.search);
+const readAddress = () => {
+  const a = new URLSearchParams(location.search);
+  return {
+    // films | all | image | video | audio | starred | trash
+    view: a.get("view") || (a.get("tag") ? "all" : "films"),
+    tag: a.get("tag") || "", // e.g. "character:maya" (tools link to ?tag=)
+    query: a.get("q") || "",
+  };
+};
 const state = {
-  // films | all | image | video | audio | starred | trash
-  view: address.get("view") || (address.get("tag") ? "all" : "films"),
-  tag: address.get("tag") || "", // e.g. "character:maya" (tools link to ?tag=)
-  query: address.get("q") || "",
+  ...readAddress(),
   assets: [], done: false, token: 0,
   counts: null, characters: [], projects: [], status: null,
   trash: null, // in the Trash view: what emptying it would delete and free
@@ -66,6 +71,9 @@ const ICONS = {
   audio: '<path d="M3 6.5v3M5.5 4.5v7M8 2.5v11M10.5 5v6M13 6.5v3"/>',
   star: '<path d="m8 2.2 1.7 3.6 3.9.5-2.9 2.7.8 3.9L8 11l-3.5 1.9.8-3.9-2.9-2.7 3.9-.5z"/>',
   trash: '<path d="M3 4.5h10M6.5 4.5v-2h3v2M4.5 4.5l.6 8.5h5.8l.6-8.5M6.8 7v3.5M9.2 7v3.5"/>',
+  person: '<circle cx="8" cy="5.4" r="2.6"/><path d="M3 13.5c.5-2.8 2.4-4.2 5-4.2s4.5 1.4 5 4.2"/>',
+  motion: '<path d="M2 12.5 5.5 5 9 12.5M3.2 10h4.6M11.5 4.5H14M11.5 8H14M11.5 11.5H14"/>',
+  mic: '<rect x="6" y="2" width="4" height="7.5" rx="2"/><path d="M3.8 7.5a4.2 4.2 0 0 0 8.4 0M8 11.7V14"/>',
   tag: '<path d="M2.5 8.3V3.5a1 1 0 0 1 1-1h4.8l5.2 5.2a1 1 0 0 1 0 1.4l-4.4 4.4a1 1 0 0 1-1.4 0z"/><circle cx="5.4" cy="5.4" r=".9"/>',
 };
 const icon = (name) => {
@@ -115,7 +123,9 @@ const JOB_NAMES = {
 const jobName = (j) => (j.kind === "engine.pull" ? `Install ${j.engine || "an engine"}` : JOB_NAMES[j.params?.op] || JOB_NAMES[j.kind] || j.kind);
 const jobPrompt = (j) => j.params?.prompt_original || j.params?.prompt || j.params?.instruction_original || j.params?.instruction || j.params?.text || (j.kind === "video.assemble" ? assembleLabel(j.params) : jobName(j));
 const assembleLabel = (p) => `${p?.title ? `${p.title}: ` : ""}edit of ${p?.timeline?.clips?.length ?? "?"} clips${p?.duration_s ? `, ${fmtDur(p.duration_s)}` : ""}`;
-const caption = (a) => a.title || a.prompt || a.meta?.transcript?.text || `${a.origin} ${a.kind}`;
+// A film goes by its project's name; its own title counts versions.
+const filmName = (a) => { const p = onlyFilms() && state.projects.find((x) => x.id === a.project); return p ? p.title || p.name : ""; };
+const caption = (a) => filmName(a) || a.title || a.prompt || a.meta?.transcript?.text || `${a.origin} ${a.kind}`;
 const systemTag = (t) => t.startsWith("character:") || t.startsWith("project:");
 
 // ---- where we are ------------------------------------------------------------------
@@ -128,24 +138,39 @@ const hidingIngredients = () => prefs.finished && !state.tag && !state.query && 
 const showingPieces = () => { const p = project(); return Boolean(p && !state.query && !(p.done && prefs.finished)); };
 // Searching from Films looks through everything.
 const onlyFilms = () => state.view === "films" && !state.tag && !state.query;
+// The film itself has the page to itself: its other versions are in its player.
+const filmAlone = () => Boolean(project()?.done && !state.query && prefs.finished);
 const isFilm = (a) => ["assembled", "motion"].includes(a.origin) && a.duration_s > 1;
 
-function go(to) {
+function go(to, { replace = false } = {}) {
+  const moved = ("view" in to && to.view !== state.view) || ("tag" in to && to.tag !== state.tag);
   Object.assign(state, to);
   if (to.tag) state.view = "all";
-  clearSelection();
   const url = new URL(location.href);
   for (const [key, value] of [["view", state.view === (state.tag ? "all" : "films") ? "" : state.view], ["tag", state.tag], ["q", state.query]]) {
     if (value) url.searchParams.set(key, value); else url.searchParams.delete(key);
   }
-  history.replaceState(null, "", url);
+  // Another place is a step the Back button undoes; typing a search is not.
+  history[moved && !replace ? "pushState" : "replaceState"](null, "", url);
+  arrive();
+}
+
+function arrive() {
+  clearSelection();
   document.body.classList.remove("side-open");
   $("#scrim").hidden = true;
   renderNav();
   renderHead();
   window.scrollTo(0, 0);
   loadAssets();
+  loadFilm();
 }
+window.addEventListener("popstate", () => {
+  Object.assign(state, readAddress());
+  $("#search").value = state.query;
+  if ($("#detail").open) $("#detail").close();
+  arrive();
+});
 
 // ---- navigation --------------------------------------------------------------------
 
@@ -216,7 +241,6 @@ function renderHead() {
   } else {
     const v = [...VIEWS, TRASH].find((x) => x.id === state.view) || VIEWS[0];
     title = v.label;
-    if (onlyFilms()) note = "The newest version of each film. Open its project to see earlier versions, and turn off Hide ingredients there to see its pieces.";
     sub = c && !state.query ? plural(v.count(c), v.id === "films" ? "film" : "item") : "";
     if (state.view === "trash") {
       const t = state.trash;
@@ -238,6 +262,7 @@ function renderHead() {
   $("#empty-trash").hidden = state.view !== "trash" || !c?.trash;
   $("#finished").checked = prefs.finished;
   $("#finished-label").textContent = c?.ingredients && !done ? `Hide ingredients (${c.ingredients})` : "Hide ingredients";
+  $("#sort").hidden = $("#size").hidden = filmAlone();
   $("#sort").value = prefs.sort;
   $("#size").value = prefs.size;
 }
@@ -251,7 +276,7 @@ async function loadCounts() {
   const first = !state.counts;
   state.counts = await counts;
   // Someone who only makes pictures or sound has no films to open on.
-  if (first && onlyFilms() && !address.get("view") && !state.counts.films && state.counts.all) return go({ view: "all" });
+  if (first && onlyFilms() && !new URLSearchParams(location.search).get("view") && !state.counts.films && state.counts.all) return go({ view: "all" }, { replace: true });
   renderNav();
   renderHead();
 }
@@ -260,10 +285,14 @@ const countsSoon = () => { clearTimeout(countsTimer); countsTimer = setTimeout((
 
 async function loadProjects() {
   const before = showingPieces();
+  const names = state.projects.map((p) => p.title || p.name).join();
   state.projects = (await api("/api/projects")).projects;
   renderNav();
   renderHead();
-  if (showingPieces() !== before) loadAssets(); // the film is done, or the page opened here
+  // The film is done, or the page opened here.
+  if (showingPieces() !== before) loadAssets();
+  else if (onlyFilms() && names !== state.projects.map((p) => p.title || p.name).join()) renderGrid();
+  loadFilm();
 }
 
 async function loadCharacters() {
@@ -443,6 +472,9 @@ function groupsOf(assets) {
 }
 
 function renderGrid() {
+  stopPeek();
+  $("#groups").hidden = filmAlone();
+  $("#groups").classList.toggle("films", onlyFilms());
   $("#groups").replaceChildren(...groupsOf(state.assets).map((g) =>
     el("section", { class: "group" },
       el("div", { class: "group-head" },
@@ -450,7 +482,7 @@ function renderGrid() {
         el("span", { class: "muted" }, String(g.items.length)),
         el("button", { class: "link", onclick: () => selectMany(g.items.map((a) => a.id)) }, "Select")),
       el("div", { class: "tiles" }, g.items.map(tile)))));
-  $("#more").hidden = state.done || state.assets.length === 0;
+  $("#more").hidden = state.done || state.assets.length === 0 || filmAlone();
   layout();
   requestAnimationFrame(fillScreen);
   renderEmpty();
@@ -459,7 +491,9 @@ function renderGrid() {
 // What to say when there is nothing to show; it changes with the jobs, too.
 function renderEmpty() {
   const empty = $("#empty");
-  empty.hidden = state.assets.length > 0;
+  empty.hidden = state.assets.length > 0 || filmAlone();
+  const bare = !state.query && !state.tag && state.view !== "trash" && state.counts && !state.counts.all;
+  $("#starters").hidden = !(onlyFilms() || bare);
   if (!empty.hidden) {
     empty.textContent = state.query ? `Nothing matches “${state.query}” here.`
       : state.view === "trash" ? "The Trash is empty."
@@ -468,7 +502,7 @@ function renderEmpty() {
       : [...state.jobs.values()].some((j) => j.kind === "engine.pull" && LIVE.includes(j.status))
         ? "Kinokiln is downloading its models. What you make will appear here; you can close this page and come back."
       : onlyFilms() && state.counts?.all ? "No finished films yet. Everything else is under All media."
-      : "Nothing here yet. Ask for something in the box below, or in your coding agent, for example “generate a cinematic photo of a lighthouse at dusk”.";
+      : "Nothing here yet. Pick a start above, write in the box below, or ask your coding agent, for example “generate a cinematic photo of a lighthouse at dusk”.";
   }
 }
 
@@ -534,9 +568,56 @@ function tile(a) {
     }, "★"),
     a.commercial_ok ? null : el("span", { class: "badge", title: "Licence does not allow commercial use" }, "NON-COMMERCIAL"),
     a.kind === "video" ? el("span", { class: "dur" }, `▶ ${fmtDur(a.duration_s)}`) : null,
-    a.kind === "audio" ? el("span", { class: "dur" }, `♪ ${fmtDur(a.duration_s)}`) : null,
-    el("div", { class: "cap" }, caption(a)),
+    a.kind === "audio" ? el("span", { class: "dur" }, fmtDur(a.duration_s)) : null,
+    a.kind === "audio" ? playButton(a.id) : null,
+    el("div", { class: "cap" }, el("span", {}, caption(a))),
   );
+}
+
+// ---- a look and a listen, without opening --------------------------------------------
+
+// Resting on a clip plays it, silently.
+let peek = null;
+function stopPeek() {
+  if (!peek) return;
+  clearTimeout(peek.timer);
+  if (peek.video) { peek.video.pause(); peek.video.removeAttribute("src"); peek.video.load(); peek.video.remove(); }
+  peek = null;
+}
+function startPeek(t) {
+  if (peek?.tile === t) return;
+  stopPeek();
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const mine = peek = { tile: t };
+  mine.timer = setTimeout(() => {
+    const v = mine.video = el("video", { class: "peek", src: `/files/${t.dataset.id}`, loop: true, playsinline: true });
+    v.muted = true;
+    v.addEventListener("playing", () => v.classList.add("on"));
+    t.querySelector("img").after(v);
+    v.play().catch(() => {});
+  }, 300);
+}
+
+// Sound plays from its tile, one at a time.
+const sound = new Audio();
+let soundId = "";
+const showSound = () => {
+  for (const b of document.querySelectorAll(".play")) {
+    const on = b.dataset.play === soundId && !sound.paused;
+    b.textContent = on ? "❚❚" : "▶";
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-label", on ? "Pause" : "Play");
+  }
+};
+for (const what of ["play", "pause", "ended"]) sound.addEventListener(what, showSound);
+const playButton = (id) => {
+  const on = id === soundId && !sound.paused;
+  return el("button", { class: `play${on ? " on" : ""}`, "data-play": id, "aria-label": on ? "Pause" : "Play" }, on ? "❚❚" : "▶");
+};
+function toggleSound(id) {
+  if (id === soundId && !sound.paused) return sound.pause();
+  if (id !== soundId) { soundId = id; sound.src = `/files/${id}`; }
+  return sound.play();
 }
 
 function matches(a) {
@@ -716,8 +797,23 @@ function confirmWith({ title, text, note = "", action = "" }) {
 
 // ---- details -----------------------------------------------------------------------
 
+// What people do next with a thing. Each starts a request in the chat, to finish in words.
+const NEXT_STEPS = {
+  image: [["Animate it", "Animate this picture: "], ["Change it", "Change this picture: "], ["More like this", "Make another picture like this one, but "]],
+  video: [["Change it", "Make this clip again, but "], ["Use in a film", "Make a short film that uses this clip, about "]],
+  audio: [["Change it", "Make this again, but "], ["Use in a film", "Make a short film that uses this sound, about "]],
+};
+
+const fileName = (a) => {
+  const name = caption(a).replace(/[\\/:*?"<>|\s]+/g, " ").trim().slice(0, 60).trim() || a.id;
+  return `${name}.${a.path.split(".").pop()}`;
+};
+
 async function openAsset(id) {
   const d = await api(`/api/assets/${id}`);
+  sound.pause();
+  stopPeek();
+  $("#film-stage video")?.pause();
   state.current = d;
   const stage = d.kind === "video"
     ? el("video", { src: `/files/${id}`, controls: true, autoplay: true, loop: true })
@@ -731,8 +827,10 @@ async function openAsset(id) {
   $("#d-title").value = d.title || "";
   $("#d-prompt").textContent = d.prompt || "";
   $("#d-prompt").hidden = !d.prompt;
-  const facts = [
-    ["Engine", d.engine || d.origin],
+  const terms = (box, rows) => $(box).replaceChildren(...rows
+    .filter(([, v]) => v !== null && v !== undefined && v !== "")
+    .flatMap(([k, v]) => [el("dt", {}, k), el("dd", { class: k === "Path" || k === "Id" ? "mono" : "" }, String(v))]));
+  terms("#d-facts", [
     ["Size", d.width ? `${d.width} × ${d.height}` : null],
     ["Duration", d.duration_s ? `${fmtDur(d.duration_s)}${d.meta?.fps ? ` at ${d.meta.fps} fps` : ""}${d.meta?.has_audio ? ", with audio" : ""}` : null],
     ["Audio", d.kind === "audio" && d.meta?.sample_rate ? `${d.meta.sample_rate / 1000} kHz, ${d.meta.channels === 1 ? "mono" : d.meta.channels === 2 ? "stereo" : `${d.meta.channels} channels`}` : null],
@@ -746,20 +844,26 @@ async function openAsset(id) {
       d.meta.loudness_lufs != null ? `${d.meta.loudness_lufs} LUFS` : null,
     ].filter(Boolean).join(", ") : null],
     ["Warnings", d.meta?.warnings?.length ? d.meta.warnings.join(" ") : null],
-    ["Seed", d.seed],
     ["Licence", `${d.license || "unknown"}${d.commercial_ok ? "" : " (non-commercial)"}`],
-    ["Id", d.id],
-    ["Path", d.path],
-  ].filter(([, v]) => v !== null && v !== undefined);
-  $("#d-facts").replaceChildren(...facts.flatMap(([k, v]) => [el("dt", {}, k), el("dd", { class: k === "Path" || k === "Id" ? "mono" : "" }, String(v))]));
+  ]);
+  terms("#d-tech", [["Made with", d.engine || d.origin], ["Seed", d.seed], ["Id", d.id], ["Path", d.path]]);
   renderRating(d);
   renderTags(d);
+  const home = state.projects.find((p) => p.id === (d.project || d.piece_of));
+  const steps = d.project && home // a film is changed as a project
+    ? [["Change something", `In the project “${home.title || home.name}” (${home.id}), `, true]]
+    : NEXT_STEPS[d.kind] || [];
+  $("#d-steps").hidden = !!d.deleted_at;
+  $("#d-steps").replaceChildren(
+    ...steps.map(([label, text, bare]) => el("button", { onclick: () => attempt(() => { detail.close(); return tellChat(text, bare ? "" : id); }) }, label)),
+    home && state.tag !== home.tag ? el("button", { onclick: () => { detail.close(); go({ tag: home.tag, query: "" }); $("#search").value = ""; } }, "Open its project") : "");
   $("#d-open").href = `/files/${id}`;
+  $("#d-save").href = `/files/${id}`;
+  $("#d-save").download = fileName(d);
   $("#d-copy").textContent = "Copy path";
   $("#d-trash").textContent = d.deleted_at ? "Put back" : "Move to Trash";
   $("#d-trash").classList.toggle("danger", !d.deleted_at);
   $("#d-purge").hidden = !d.deleted_at;
-  $("#d-chat").hidden = !!d.deleted_at;
   $("#d-params").textContent = JSON.stringify(d.job_params ?? d.meta ?? {}, null, 2);
   $("#d-lineage").replaceChildren(lineage("Made from", d.parents), lineage("Used in", d.children));
   const i = state.assets.findIndex((a) => a.id === id);
@@ -853,7 +957,7 @@ $("#search").addEventListener("input", (e) => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => go({ query: e.target.value.trim() }), 200);
 });
-$("#finished").addEventListener("change", (e) => { prefs.finished = e.target.checked; savePrefs(); loadCounts().catch(() => {}); loadAssets(); });
+$("#finished").addEventListener("change", (e) => { prefs.finished = e.target.checked; savePrefs(); renderHead(); loadCounts().catch(() => {}); loadAssets(); renderFilm(); });
 $("#sort").addEventListener("change", (e) => { prefs.sort = e.target.value; savePrefs(); loadAssets(); });
 $("#size").addEventListener("input", (e) => {
   prefs.size = Number(e.target.value);
@@ -870,13 +974,25 @@ $("#groups").addEventListener("click", (e) => {
     const a = state.assets.find((x) => x.id === id);
     return attempt(() => patchAsset(id, { rating: a?.rating > 0 ? 0 : 5 }).then((x) => applyAsset(x)));
   }
+  if (e.target.closest(".play")) return attempt(() => toggleSound(id));
   if (e.target.closest(".pick") || state.selected.size || e.metaKey || e.ctrlKey || e.shiftKey) return toggleSelect(id, e.shiftKey);
-  attempt(() => openAsset(id));
+  openTile(id);
 });
+// A film opens as its project, with its versions and shots; anything else shows its details.
+function openTile(id) {
+  const a = state.assets.find((x) => x.id === id);
+  const home = onlyFilms() && a?.project && state.projects.find((p) => p.id === a.project);
+  if (home) go({ tag: home.tag }); else attempt(() => openAsset(id));
+}
+$("#groups").addEventListener("mouseover", (e) => {
+  const t = e.target.closest(".tile.video");
+  if (t && !state.selected.size) startPeek(t); else stopPeek();
+});
+$("#groups").addEventListener("mouseleave", stopPeek);
 $("#groups").addEventListener("keydown", (e) => {
   const t = e.target.closest(".tile");
   if (!t || e.target !== t) return;
-  if (e.key === "Enter") attempt(() => openAsset(t.dataset.id));
+  if (e.key === "Enter") openTile(t.dataset.id);
   if (e.key === " " || e.key === "x") { e.preventDefault(); toggleSelect(t.dataset.id, e.shiftKey); }
 });
 
@@ -968,7 +1084,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (typing(e)) return;
   if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
-  if ((e.metaKey || e.ctrlKey) && e.key === "a" && state.assets.length) { e.preventDefault(); $("#sel-all").click(); }
+  if ((e.metaKey || e.ctrlKey) && e.key === "a" && state.assets.length && !filmAlone()) { e.preventDefault(); $("#sel-all").click(); }
   if ((e.key === "Backspace" || e.key === "Delete") && state.selected.size && state.view !== "trash") {
     e.preventDefault();
     $("#sel-trash").click();
@@ -978,10 +1094,3 @@ document.addEventListener("keydown", (e) => {
 new IntersectionObserver((entries) => {
   if (entries.some((x) => x.isIntersecting) && !state.done && state.assets.length) loadAssets({ more: true }).catch(() => {});
 }, { rootMargin: "800px" }).observe($("#more"));
-
-renderNav();
-renderHead();
-refreshStatus();
-setInterval(refreshStatus, 3000);
-setInterval(renderJobs, 30000); // keep relative times fresh
-connectEvents();

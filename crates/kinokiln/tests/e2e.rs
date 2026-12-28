@@ -177,6 +177,36 @@ async fn generate_ingests_asset_with_thumbs_and_sidecar() {
         .await
         .unwrap();
     assert_eq!(detail["job_params"]["seed"], 5);
+
+    // In whole or in part: browsers jump around in a film with Range requests.
+    let whole = std::fs::read(a["path"].as_str().unwrap()).unwrap();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = format!("{}/files/{asset_id}", e.client.base());
+    let r = http.get(&url).send().await.unwrap();
+    assert_eq!(
+        (r.status().as_u16(), &r.headers()["accept-ranges"]),
+        (200, &"bytes".parse().unwrap())
+    );
+    assert_eq!(r.bytes().await.unwrap(), whole);
+    let r = http
+        .get(&url)
+        .header("range", "bytes=10-19")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 206);
+    assert_eq!(
+        r.headers()["content-range"],
+        format!("bytes 10-19/{}", whole.len())
+    );
+    assert_eq!(r.bytes().await.unwrap(), whole[10..20]);
+    let r = http
+        .get(&url)
+        .header("range", "bytes=99999999-")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 416);
     e.daemon.stop().await.unwrap();
 }
 

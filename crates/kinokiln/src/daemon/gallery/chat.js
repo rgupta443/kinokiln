@@ -408,10 +408,36 @@ async function setChat(open) {
   if (!chat.setup) $("#chat-text").focus();
 }
 
-async function attachToChat(id) {
-  if (!chat.attached.includes(id)) chat.attached.push(id);
+const caretToEnd = (box) => { box.focus(); box.setSelectionRange(box.value.length, box.value.length); };
+
+// Put the start of a request in the chat, with what it is about, for the person to finish.
+// Before the chat is set up, it waits there.
+async function tellChat(text, assetId = "") {
+  if (assetId && !chat.attached.includes(assetId)) chat.attached.push(assetId);
   renderAttached();
   await setChat(true);
+  const box = $("#chat-text");
+  box.value = box.value.trim() ? `${box.value.trimEnd()}\n${text}` : text;
+  growBox();
+  if (chat.setup) toast("Your request will be waiting here once the chat is set up");
+  else caretToEnd(box);
+}
+
+// The usual things to make: each writes the start of the request in the box.
+const STARTERS = [
+  ["film", "One-minute film", "Make a one-minute film about "],
+  ["image", "Picture", "Make a picture of "],
+  ["video", "Video clip", "Make a short clip of "],
+  ["person", "Talking person", "Make a clip of a person looking into the camera and saying: "],
+  ["motion", "Animated explainer", "Make an animated video that explains "],
+  ["mic", "Voice-over", "Read this aloud in a warm, calm voice: "],
+  ["audio", "Music", "Make 30 seconds of music: "],
+];
+function startWith(text) {
+  const box = $("#chat").hidden ? $("#ask-text") : $("#chat-text");
+  box.value = text;
+  if (box.id === "chat-text") growBox();
+  caretToEnd(box);
 }
 
 // From the box under the library: a new chat, opened beside it. Before the chat is set up,
@@ -429,6 +455,8 @@ async function askFromLibrary() {
 
 // ---- wiring --------------------------------------------------------------------------
 
+$("#starters").replaceChildren(...STARTERS.map(([mark, label, text]) =>
+  el("button", { onclick: () => startWith(text) }, icon(mark), label)));
 $("#chat-open").prepend(icon("chat"));
 $("#ask").prepend(icon("chat"));
 $("#ask").addEventListener("submit", (e) => { e.preventDefault(); attempt(askFromLibrary); });
@@ -453,6 +481,14 @@ $("#chat-text").addEventListener("keydown", (e) => {
   // Return sends, unless it is choosing a word in an input method.
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); attempt(sendMessage); }
 });
-$("#d-chat").addEventListener("click", () => attempt(async () => { const { id } = state.current; detail.close(); await attachToChat(id); }));
 
 if (prefs.chat) attempt(() => setChat(true));
+
+// ---- start ---------------------------------------------------------------------------
+
+renderNav();
+renderHead();
+refreshStatus();
+setInterval(refreshStatus, 3000);
+setInterval(renderJobs, 30000); // keep relative times fresh
+connectEvents();

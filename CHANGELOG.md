@@ -11,6 +11,12 @@ What was added, and when. Nothing has been released yet: the first release will 
 - A project starts as a draft with the first thing made for it (`project` on every tool that
   makes something) and collects its pieces. "Hide ingredients" then hides everything made for a
   finished film, used or not, and its older versions.
+- **A film page for each project**: a player with every version, and the film's shots in order to
+  jump to, change one by one in the chat, or hand to a coding agent.
+- The studio page is easier to start with and get around: starting points for the usual things to
+  make, clips that move under the pointer, sounds that play in place, downloads, next steps for
+  whatever is open, and a Back button that works.
+- Fixed: browsers could not jump to a moment in a video, because files were only sent whole.
 - Building from source needs Rust 1.94.1 or later.
 - The README says how to connect Codex, VS Code, Cursor, Claude Desktop and LM Studio.
 - Tools wait 50 seconds by default instead of 60, so agents that stop a call after a minute get an

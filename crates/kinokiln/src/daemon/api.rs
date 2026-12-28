@@ -18,6 +18,7 @@ use axum::{Json, Router};
 use futures::{Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_stream::wrappers::BroadcastStream;
 
 use super::{ApiError, Shared, characters, chat, motion, projects, submit, trash};
@@ -30,6 +31,7 @@ type ApiResult<T> = Result<Json<T>, ApiError>;
 
 const INDEX_HTML: &str = include_str!("gallery/index.html");
 const APP_JS: &str = include_str!("gallery/app.js");
+const FILM_JS: &str = include_str!("gallery/film.js");
 const CHAT_JS: &str = include_str!("gallery/chat.js");
 const STYLE_CSS: &str = include_str!("gallery/style.css");
 const LOGO_SVG: &str = include_str!("gallery/logo.svg");
@@ -69,6 +71,15 @@ pub fn router(state: AppState) -> Router {
                 (
                     [(header::CONTENT_TYPE, "text/javascript")],
                     gallery_file("app.js", APP_JS),
+                )
+            }),
+        )
+        .route(
+            "/film.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    gallery_file("film.js", FILM_JS),
                 )
             }),
         )
@@ -561,24 +572,55 @@ async fn shutdown(
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn file(State(s): State<AppState>, Path(id): Path<String>) -> Result<Response, ApiError> {
-    serve_asset_file(&s, &id, |a| Some(a.path.clone()), None).await
+async fn file(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    serve_asset_file(&s, &id, |a| Some(a.path.clone()), None, range).await
 }
 
 async fn thumb(State(s): State<AppState>, Path(id): Path<String>) -> Result<Response, ApiError> {
-    serve_asset_file(&s, &id, |a| a.thumb.clone(), Some("image/jpeg")).await
+    serve_asset_file(&s, &id, |a| a.thumb.clone(), Some("image/jpeg"), None).await
 }
 
 async fn preview(State(s): State<AppState>, Path(id): Path<String>) -> Result<Response, ApiError> {
-    serve_asset_file(&s, &id, |a| a.preview.clone(), Some("image/jpeg")).await
+    serve_asset_file(&s, &id, |a| a.preview.clone(), Some("image/jpeg"), None).await
 }
 
-/// Files are only ever served by asset id, and only from inside the Kinokiln home.
+/// The first and last byte asked for by a `Range` header, for a file of `len` bytes.
+/// `None` means the whole file (no range, or one this does not understand, which may be
+/// ignored); `Err` means the range starts past the end.
+fn byte_range(range: Option<&str>, len: u64) -> Result<Option<(u64, u64)>, ()> {
+    let Some((from, to)) = range
+        .and_then(|r| r.strip_prefix("bytes="))
+        .and_then(|r| r.split_once('-'))
+    else {
+        return Ok(None);
+    };
+    let (first, last) = match (from.parse::<u64>(), to.parse::<u64>()) {
+        (Ok(a), Ok(b)) if a <= b => (a, b),
+        (Ok(a), _) if to.is_empty() => (a, u64::MAX),
+        // "-500": the last 500 bytes.
+        (_, Ok(n)) if from.is_empty() && n > 0 => (len.saturating_sub(n), u64::MAX),
+        _ => return Ok(None),
+    };
+    if first >= len {
+        return Err(());
+    }
+    Ok(Some((first, last.min(len - 1))))
+}
+
+/// Files are only ever served by asset id, and only from inside the Kinokiln home. They are
+/// read as they are sent, and in part when asked (`range`): a browser needs that to jump to
+/// a moment in a film.
 async fn serve_asset_file(
     s: &Shared,
     id: &str,
     pick: impl Fn(&crate::models::Asset) -> Option<String>,
     mime: Option<&str>,
+    range: Option<&str>,
 ) -> Result<Response, ApiError> {
     let asset = s
         .store
@@ -589,16 +631,68 @@ async fn serve_asset_file(
     if !s.paths.is_within_home(&path) {
         return Err(ApiError::forbidden("file is outside the Kinokiln home"));
     }
-    let bytes = tokio::fs::read(&path)
-        .await
-        .map_err(|e| ApiError::not_found(format!("{e}")))?;
-    let mime = mime.unwrap_or(&asset.mime).to_string();
-    Ok(Response::builder()
-        .header(header::CONTENT_TYPE, mime)
+    let gone = |e: std::io::Error| ApiError::not_found(format!("{e}"));
+    let mut file = tokio::fs::File::open(&path).await.map_err(gone)?;
+    let len = file.metadata().await.map_err(gone)?.len();
+    let mut out = Response::builder()
+        .header(header::CONTENT_TYPE, mime.unwrap_or(&asset.mime))
+        .header(header::ACCEPT_RANGES, "bytes")
         .header(
             header::CACHE_CONTROL,
             "private, max-age=31536000, immutable",
-        )
-        .body(Body::from(bytes))
+        );
+    let Ok(part) = byte_range(range, len) else {
+        return Ok(out
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+            .body(Body::empty())
+            .unwrap());
+    };
+    let mut size = len;
+    if let Some((first, last)) = part {
+        file.seek(std::io::SeekFrom::Start(first))
+            .await
+            .map_err(gone)?;
+        size = last - first + 1;
+        out = out
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_RANGE, format!("bytes {first}-{last}/{len}"));
+    }
+    let chunks = futures::stream::try_unfold(file.take(size), |mut file| async move {
+        let mut buf = vec![0; 128 * 1024];
+        let n = file.read(&mut buf).await?;
+        buf.truncate(n);
+        Ok::<_, std::io::Error>((n > 0).then_some((buf, file)))
+    });
+    Ok(out
+        .header(header::CONTENT_LENGTH, size)
+        .body(Body::from_stream(chunks))
         .unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::byte_range;
+
+    #[test]
+    fn byte_ranges() {
+        assert_eq!(byte_range(None, 100), Ok(None));
+        assert_eq!(byte_range(Some("bytes=0-"), 100), Ok(Some((0, 99))));
+        assert_eq!(byte_range(Some("bytes=10-19"), 100), Ok(Some((10, 19))));
+        assert_eq!(byte_range(Some("bytes=90-500"), 100), Ok(Some((90, 99))));
+        assert_eq!(byte_range(Some("bytes=-20"), 100), Ok(Some((80, 99))));
+        assert_eq!(byte_range(Some("bytes=-500"), 100), Ok(Some((0, 99))));
+        assert_eq!(byte_range(Some("bytes=100-"), 100), Err(()));
+        assert_eq!(byte_range(Some("bytes=0-"), 0), Err(()));
+        // Not understood: the whole file.
+        for odd in [
+            "bytes=9-3",
+            "bytes=a-b",
+            "bytes=0-1,4-5",
+            "items=0-1",
+            "bytes=-",
+        ] {
+            assert_eq!(byte_range(Some(odd), 100), Ok(None), "{odd}");
+        }
+    }
 }
