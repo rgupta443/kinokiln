@@ -51,7 +51,9 @@ interface through the `kinokiln` MCP server.
     real footprint (`Probe`; `Scripted` in tests).
   - `daemon/submit.rs` - request -> job (engine choice, licence gating, params, seed).
   - `daemon/characters.rs` - saving characters; turning them into references + prompt text.
-  - `daemon/projects.rs` - drafts: saved assembly timelines, JSON Patch edits, versions.
+  - `daemon/projects.rs` - drafts: saved assembly timelines, JSON Patch edits, versions. A
+    draft starts with the first job that names it (`NewJob.project`); an asset's `project` is
+    what it is a render of, `piece_of` what it was made for (hiding rules in `store.rs`).
   - `daemon/trash.rs` - emptying the Trash: deletes trashed assets and their files for
     good, keeping what a draft, a character or a waiting job still uses. Gallery only
     (`POST /api/trash/purge`); there is deliberately no MCP tool for it.
@@ -68,7 +70,8 @@ interface through the `kinokiln` MCP server.
     tool shows up there by itself; give it a name in `gallery/chat.js` (`TOOL_NAMES`).
     Saved history is only ever added to: a model's signed reasoning is refused otherwise.
   - `daemon/api.rs` + `daemon/gallery/` - HTTP API and the gallery page: plain HTML, CSS and
-    JS, plus `logo.svg` (the mark, also the favicon; `assets/icon.svg` is its app-icon
+    JS (`app.js` the library, `film.js` a project's player and shots, `chat.js` the chat; they
+    load in that order), plus `logo.svg` (the mark, also the favicon; `assets/icon.svg` is its app-icon
     form). Release builds embed them; a debug build reads them from the source tree on
     every request, so `cargo run -- serve` shows page edits on reload.
   - `setup.rs` - `kinokiln setup`: which models to suggest for this Mac's memory, and connecting

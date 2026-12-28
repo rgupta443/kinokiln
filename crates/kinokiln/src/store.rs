@@ -115,6 +115,29 @@ CREATE TABLE projects(
 );
 CREATE INDEX assets_by_project ON assets(project);
 "#,
+    r#"
+-- What was made for a project, whether or not it ended up in it.
+ALTER TABLE assets ADD COLUMN piece_of TEXT;
+CREATE INDEX assets_by_whole ON assets(COALESCE(project, piece_of));
+-- Until now only what a render used was known. Put what was left over with the project that
+-- was being made at the time: from its first piece (at most 3 hours before the first
+-- render) to its last render (at most 12 hours after it).
+WITH RECURSIVE
+  made(project, id) AS (
+    SELECT project, id FROM assets WHERE project IS NOT NULL
+    UNION SELECT made.project, p.parent FROM asset_parents p JOIN made ON p.child = made.id),
+  renders AS (
+    SELECT project, MIN(created_at) AS first, MAX(created_at) AS last
+    FROM assets WHERE project IS NOT NULL GROUP BY project),
+  span AS (
+    SELECT r.project, MIN(a.created_at) AS start, MIN(r.last, r.first + 43200) AS stop
+    FROM renders r JOIN made m ON m.project = r.project JOIN assets a ON a.id = m.id
+    WHERE a.created_at > r.first - 10800 GROUP BY r.project)
+UPDATE assets SET piece_of = (SELECT s.project FROM span s
+    WHERE assets.created_at BETWEEN s.start AND s.stop ORDER BY s.start DESC LIMIT 1)
+  WHERE origin = 'generated' AND project IS NULL AND COALESCE(rating, 0) = 0
+    AND NOT EXISTS (SELECT 1 FROM asset_parents p WHERE p.parent = assets.id);
+"#,
 ];
 
 pub struct Store {
@@ -134,8 +157,8 @@ pub struct AssetQuery {
     /// Only assets rated at least this.
     pub min_rating: Option<i64>,
     /// Leave out ingredients: assets that something still in the library was made from
-    /// (a clip in an edit, a start frame, a voice line, a reference image), and the other
-    /// takes of one.
+    /// (a clip in an edit, a start frame, a voice line, a reference image), the other takes
+    /// of one, and of a project with a film everything but the newest render.
     pub finished: bool,
     /// Only finished films (see `IS_FILM`).
     pub films: bool,
@@ -159,27 +182,49 @@ pub enum AssetSort {
 const IS_USED: &str = "EXISTS (SELECT 1 FROM asset_parents p JOIN assets c ON c.id = p.child \
     WHERE p.parent = assets.id AND c.deleted_at IS NULL)";
 
-/// True for a used asset, and for its other takes: generated from the same words but not
-/// used, unless someone starred it.
-const IS_INGREDIENT: &str = "(assets.id IN (SELECT p.parent FROM asset_parents p \
+/// True for an asset of a project (a render, or made for it) that has a better claim to be
+/// its result: an edit before motion graphics before anything else, then the newest. A second
+/// or less is a still made as a video.
+macro_rules! outdone {
+    () => {
+        "EXISTS (SELECT 1 FROM assets n \
+          WHERE COALESCE(n.project, n.piece_of) = COALESCE(assets.project, assets.piece_of) \
+          AND n.deleted_at IS NULL AND n.origin IN ('assembled', 'motion') \
+          AND COALESCE(n.duration_s, 0) > 1 \
+          AND (CASE n.origin WHEN 'assembled' THEN 2 ELSE 1 END, n.created_at, n.id) > \
+            (CASE assets.origin WHEN 'assembled' THEN 2 WHEN 'motion' THEN 1 ELSE 0 END, \
+             assets.created_at, assets.id))"
+    };
+}
+
+/// True for a used asset. Also, unless someone starred it, for its other takes (generated
+/// from the same words but not used) and for what a project's film has outdone.
+const IS_INGREDIENT: &str = concat!(
+    "(assets.id IN (SELECT p.parent FROM asset_parents p \
       JOIN assets c ON c.id = p.child WHERE c.deleted_at IS NULL) \
     OR (assets.origin = 'generated' AND COALESCE(assets.rating, 0) = 0 \
       AND (assets.kind, assets.prompt) IN (SELECT u.kind, u.prompt FROM assets u \
         JOIN asset_parents p ON p.parent = u.id JOIN assets c ON c.id = p.child \
-        WHERE u.origin = 'generated' AND c.deleted_at IS NULL)))";
+        WHERE u.origin = 'generated' AND c.deleted_at IS NULL)) \
+    OR (COALESCE(assets.rating, 0) = 0 AND ",
+    outdone!(),
+    "))"
+);
 
 /// True for a finished film: an edit or a motion graphics render that nothing else uses, and
 /// of a project only the newest render. A second or less is a still made as a video.
-const IS_FILM: &str = "(assets.origin IN ('assembled', 'motion') \
+const IS_FILM: &str = concat!(
+    "(assets.origin IN ('assembled', 'motion') \
     AND COALESCE(assets.duration_s, 0) > 1 \
-    AND (assets.project IS NULL OR NOT EXISTS (SELECT 1 FROM assets n \
-      WHERE n.project = assets.project AND n.deleted_at IS NULL \
-      AND (n.created_at, n.id) > (assets.created_at, assets.id))))";
+    AND NOT ",
+    outdone!(),
+    ")"
+);
 
-/// The renders of project ?13, what they were made from (and that from, and so on), and the
-/// other takes of those.
+/// The renders of project ?13 and what was made for it, what those were made from (and that
+/// from, and so on), and the other takes of those.
 const PIECES: &str = "WITH RECURSIVE made(id) AS ( \
-      SELECT id FROM assets WHERE project = ?13 \
+      SELECT id FROM assets WHERE COALESCE(project, piece_of) = ?13 \
       UNION SELECT p.parent FROM asset_parents p JOIN made ON p.child = made.id) \
     SELECT id FROM made UNION SELECT t.id FROM assets t WHERE t.origin = 'generated' \
       AND (t.kind, t.prompt) IN (SELECT m.kind, m.prompt FROM assets m \
@@ -198,7 +243,7 @@ const JOB_COLS: &str = "id, kind, engine, status, priority, request, params, inp
 
 const ASSET_COLS: &str = "id, kind, path, thumb, preview, sha256, mime, width, height, \
     duration_s, job_id, origin, prompt, seed, engine, license, commercial_ok, title, tags, \
-    rating, character_id, project, meta, created_at, deleted_at";
+    rating, character_id, project, meta, created_at, deleted_at, piece_of";
 
 impl Store {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
@@ -511,7 +556,7 @@ impl Store {
         tx.execute(
             &format!(
                 "INSERT INTO assets ({ASSET_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, \
-                 ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
+                 ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)"
             ),
             params![
                 asset.id,
@@ -539,6 +584,7 @@ impl Store {
                 asset.meta.to_string(),
                 asset.created_at,
                 asset.deleted_at,
+                asset.piece_of,
             ],
         )?;
         for p in parents {
@@ -838,6 +884,33 @@ impl Store {
         Ok(out)
     }
 
+    /// Put with a project what `session` made for it without naming it: whatever it generated
+    /// since the first piece of `render` that nothing uses, unless starred. Does nothing for a
+    /// project that was named when its pieces were made: then the rest was for something else.
+    pub fn claim_pieces(
+        &self,
+        project: &str,
+        render: &str,
+        session: &str,
+    ) -> anyhow::Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "WITH RECURSIVE made(id) AS (SELECT ?2 \
+               UNION SELECT p.parent FROM asset_parents p JOIN made ON p.child = made.id), \
+             mine AS (SELECT id FROM jobs WHERE json_extract(request, '$.session') = ?3) \
+             UPDATE assets SET piece_of = ?1 \
+             WHERE origin IN ('generated', 'transformed', 'motion') \
+               AND project IS NULL AND piece_of IS NULL AND COALESCE(rating, 0) = 0 \
+               AND job_id IN mine \
+               AND NOT EXISTS (SELECT 1 FROM asset_parents p WHERE p.parent = assets.id) \
+               AND created_at >= (SELECT MIN(a.created_at) FROM assets a \
+                 WHERE a.id IN made AND a.id != ?2 AND a.job_id IN mine) \
+               AND created_at <= (SELECT a.created_at FROM assets a WHERE a.id = ?2) \
+               AND NOT EXISTS (SELECT 1 FROM jobs WHERE json_extract(request, '$.project') = ?1)",
+            params![project, render, session],
+        )?)
+    }
+
     /// Removes the project record; its renders stay in the library.
     pub fn delete_project(&self, id: &str) -> anyhow::Result<bool> {
         let conn = self.conn.lock().unwrap();
@@ -931,6 +1004,7 @@ fn asset_from_row(r: &Row) -> rusqlite::Result<Asset> {
         meta: json_col(r, 22)?,
         created_at: r.get(23)?,
         deleted_at: r.get(24)?,
+        piece_of: r.get(25)?,
     })
 }
 
@@ -991,6 +1065,7 @@ mod tests {
             meta: json!({}),
             created_at: now(),
             deleted_at: None,
+            piece_of: None,
         }
     }
 
@@ -1410,5 +1485,120 @@ mod tests {
         assert!(s.delete_character("maya").unwrap());
         assert!(!s.delete_character("maya").unwrap());
         assert_eq!(s.get_character("maya").unwrap(), None);
+    }
+
+    /// (id, origin, project, piece_of, created_at), each a video of 12 s unless generated.
+    fn put(s: &Store, id: &str, origin: &str, whole: [Option<&str>; 2], at: f64, uses: &[&str]) {
+        let mut a = asset(None, id, &[]);
+        a.id = id.into();
+        a.origin = origin.into();
+        a.project = whole[0].map(Into::into);
+        a.piece_of = whole[1].map(Into::into);
+        a.duration_s = (origin != "generated").then_some(12.0);
+        a.created_at = at;
+        let parents: Vec<InputRef> = uses
+            .iter()
+            .map(|u| InputRef {
+                asset_id: u.to_string(),
+                role: "clip".into(),
+            })
+            .collect();
+        s.insert_asset(&a, &parents).unwrap();
+    }
+
+    fn results(s: &Store) -> Vec<String> {
+        let q = AssetQuery {
+            finished: true,
+            limit: 100,
+            ..Default::default()
+        };
+        let found = s.search_assets(&q).unwrap();
+        found.into_iter().map(|a| a.id).collect()
+    }
+
+    #[test]
+    fn a_film_puts_the_pieces_of_its_project_away() {
+        let s = Store::open_in_memory().unwrap();
+        let piece = [None, Some("reel")];
+        put(&s, "used", "generated", piece, 1.0, &[]);
+        put(&s, "unused", "generated", piece, 2.0, &[]);
+        put(&s, "starred", "generated", piece, 3.0, &[]);
+        put(&s, "other", "generated", [None, None], 4.0, &[]);
+        assert_eq!(
+            results(&s),
+            ["other", "starred", "unused", "used"],
+            "a draft"
+        );
+        let star = AssetUpdate {
+            rating: Some(4),
+            ..Default::default()
+        };
+        s.update_asset("starred", &star).unwrap();
+
+        // Motion graphics are its film until there is an edit.
+        put(&s, "titles", "motion", piece, 5.0, &[]);
+        assert_eq!(results(&s), ["titles", "other", "starred"]);
+        put(&s, "v1", "assembled", [Some("reel"), None], 6.0, &["used"]);
+        assert_eq!(results(&s), ["v1", "other", "starred"]);
+        put(&s, "v2", "assembled", [Some("reel"), None], 7.0, &["used"]);
+        put(&s, "late", "generated", piece, 8.0, &[]);
+        assert_eq!(results(&s), ["v2", "other", "starred"]);
+        assert_eq!(s.library_counts(true).unwrap().films, 1);
+
+        let pieces = AssetQuery {
+            pieces_of: Some("reel".into()),
+            limit: 100,
+            ..Default::default()
+        };
+        assert_eq!(
+            s.search_assets(&pieces).unwrap().len(),
+            7,
+            "all but the other"
+        );
+    }
+
+    #[test]
+    fn an_older_library_gets_its_leftovers_put_with_their_projects() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let last = MIGRATIONS.len() - 1;
+        for sql in &MIGRATIONS[..last] {
+            conn.execute_batch(sql).unwrap();
+        }
+        let hour = 3600.0;
+        for (id, origin, project, rating, at) in [
+            ("before", "generated", None, 0, 9.0 * hour),
+            ("used", "generated", None, 0, 10.0 * hour),
+            ("unused", "generated", None, 0, 10.5 * hour),
+            ("starred", "generated", None, 5, 10.6 * hour),
+            ("v1", "assembled", Some("reel"), 0, 11.0 * hour),
+            ("retake", "generated", None, 0, 12.0 * hour),
+            ("v2", "assembled", Some("reel"), 0, 13.0 * hour),
+            ("next day", "generated", None, 0, 35.0 * hour),
+            ("v3", "assembled", Some("reel"), 0, 36.0 * hour),
+        ] {
+            conn.execute(
+                "INSERT INTO assets(id, kind, path, sha256, mime, origin, commercial_ok, project, \
+                 rating, created_at) VALUES (?1, 'video', '', '', '', ?2, 1, ?3, ?4, ?5)",
+                params![id, origin, project, rating, at],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO asset_parents VALUES ('v1', 'used', 'clip')",
+            [],
+        )
+        .unwrap();
+        let tx = conn.transaction().unwrap();
+        tx.execute_batch(MIGRATIONS[last]).unwrap();
+        tx.commit().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT id FROM assets WHERE piece_of = 'reel' ORDER BY id")
+            .unwrap();
+        let got: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(got, ["retake", "unused"]);
     }
 }

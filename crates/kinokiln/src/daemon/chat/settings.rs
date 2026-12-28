@@ -89,7 +89,7 @@ impl Settings {
         self.resolve(self.provider?)
     }
 
-    fn resolve(&self, provider: Provider) -> Option<Active> {
+    pub fn resolve(&self, provider: Provider) -> Option<Active> {
         let a = self.accounts.get(&provider)?;
         Some(Active {
             provider,

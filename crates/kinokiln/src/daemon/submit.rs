@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
-use super::{ApiError, Shared, characters};
+use super::{ApiError, Shared, characters, projects};
 use crate::engines::EngineSpec;
 use crate::library::Provenance;
 use crate::media;
@@ -42,7 +42,29 @@ enum Plan {
     Motion,
 }
 
-pub fn submit(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
+/// Queue a job. One made for a project that does not exist yet starts it, as a draft that
+/// collects its pieces until the first edit.
+pub fn submit(shared: &Shared, mut req: NewJob) -> Result<Job, ApiError> {
+    let name = req.project.take().filter(|p| !p.trim().is_empty());
+    let Some(name) = name else {
+        return queue(shared, req);
+    };
+    if req.kind == "video.assemble" {
+        return Err(ApiError::bad(
+            "video.assemble takes its project in params.project",
+        ));
+    }
+    let (project, is_new) = projects::find_or_new(shared, name.trim())?;
+    req.project = Some(project.id.clone());
+    let job = queue(shared, req)?;
+    if is_new {
+        shared.store.put_project(&project)?;
+        shared.emit_job(&job.id);
+    }
+    Ok(job)
+}
+
+fn queue(shared: &Shared, req: NewJob) -> Result<Job, ApiError> {
     let plan = match req.kind.as_str() {
         "image.generate" => Plan::Engine { task: "t2i".into() },
         "video.generate" => Plan::Engine {

@@ -16,6 +16,11 @@ pub fn new_asset_id() -> String {
     format!("a_{}", ulid::Ulid::generate().to_string().to_lowercase())
 }
 
+/// One agent's run of the MCP server.
+pub fn new_session_id() -> String {
+    format!("s_{}", ulid::Ulid::generate().to_string().to_lowercase())
+}
+
 /// Random hex token from the OS RNG.
 pub fn random_token() -> std::io::Result<String> {
     use std::io::Read;
