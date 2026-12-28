@@ -291,7 +291,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
 
 ### Step 8. Make something
 
-Without Claude Code, open <http://127.0.0.1:7788/>, choose **Chat** and ask there (see
+Without Claude Code, open <http://127.0.0.1:7788/> and ask in the box at the bottom (see
 [Chat in the studio](#chat-in-the-studio)). With it, start a **new** session (one that was already open does not have the tools):
 
 ```bash
@@ -349,7 +349,8 @@ That leaves your films, projects and models in `~/Kinokiln`. Delete that folder 
 ## Chat in the studio
 
 The studio page has its own assistant, for people who do not use a coding agent. Open
-<http://127.0.0.1:7788/> and choose **Chat**. The first time, it asks which service should do the
+<http://127.0.0.1:7788/> and write in the box at the bottom, "What would you like to make?", or
+choose **Chat** at the top. The first time, it asks which service should do the
 thinking:
 
 | Service | What you need | Cost |

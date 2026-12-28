@@ -414,7 +414,24 @@ async function attachToChat(id) {
   await setChat(true);
 }
 
+// From the box under the library: a new chat, opened beside it. Before the chat is set up,
+// what was written waits in it.
+async function askFromLibrary() {
+  const text = $("#ask-text").value.trim();
+  await setChat(true);
+  if (!text) return;
+  if (chat.id) openChat("");
+  $("#chat-text").value = text;
+  $("#ask-text").value = "";
+  growBox();
+  if (!chat.setup) await sendMessage();
+}
+
 // ---- wiring --------------------------------------------------------------------------
+
+$("#chat-open").prepend(icon("chat"));
+$("#ask").prepend(icon("chat"));
+$("#ask").addEventListener("submit", (e) => { e.preventDefault(); attempt(askFromLibrary); });
 
 $("#chat-foot").addEventListener("click", () => { if (chat.settings?.ready) showSetup(true); });
 $("#chat-delete").append(icon("trash"));

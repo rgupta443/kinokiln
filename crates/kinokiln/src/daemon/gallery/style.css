@@ -142,9 +142,11 @@ input[type="search"], input:not([type]), .title-input {
   backdrop-filter: blur(18px) saturate(160%);
 }
 .topbar input[type="search"] { flex: 1; min-width: 120px; max-width: 520px; }
-.chat-open { margin-left: auto; }
-.chat-open[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
-.chat-open.busy::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 7px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
+.chat-open { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; background: #3a5bd9; border-color: #3a5bd9; color: #fff; font-weight: 600; }
+.chat-open:hover { border-color: #3a5bd9; filter: brightness(1.1); }
+.chat-open .ico { color: inherit; }
+.chat-open[aria-expanded="true"] { background: var(--panel); border-color: var(--accent); color: var(--accent); }
+.chat-open.busy::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 2px; border-radius: 50%; background: currentColor; }
 .activity-open { display: inline-flex; align-items: center; gap: 7px; }
 .activity-open[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
 .count {
@@ -279,6 +281,21 @@ input[type="range"] { width: 96px; accent-color: var(--accent); }
 /* ---- selection and messages ----------------------------------------------------- */
 
 /* ---- chat ----------------------------------------------------------------------- */
+
+.ask {
+  position: fixed; z-index: 7; bottom: 18px; left: calc(var(--side-w) + (100vw - var(--side-w)) / 2); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 8px; margin: 0; padding: 7px 7px 7px 14px;
+  width: min(620px, calc(100vw - var(--side-w) - 44px));
+  background: var(--glass); backdrop-filter: blur(28px) saturate(170%);
+  border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow);
+}
+.ask:focus-within { border-color: var(--accent); }
+.ask .ico { color: var(--accent); }
+.ask input:not([type]) { flex: 1; min-width: 0; border: 0; background: none; padding: 8px 2px; font-size: 15px; outline: none; }
+.ask button { padding: 8px 18px; border-radius: 10px; }
+.with-chat .ask, body:has(.selbar:not([hidden])) .ask { display: none; }
+@media (min-width: 1180px) { .with-activity .ask { left: calc(var(--side-w) + (100vw - var(--side-w) - 410px) / 2); width: min(620px, calc(100vw - var(--side-w) - 454px)); } }
+@media (max-width: 1179px) { .with-activity .ask { display: none; } }
 
 .chat { width: min(440px, calc(100vw - 20px)); }
 .chat .drawer-head { gap: 2px; }
@@ -438,6 +455,7 @@ summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .side-open .side { transform: none; }
   .scrim { position: fixed; z-index: 10; inset: 0; background: rgb(0 0 0 / 0.4); }
   .main { padding: 0 14px 110px; }
+  .ask { left: 50%; width: calc(100vw - 28px); }
   .topbar { margin: 0 -14px; padding: 10px 14px; }
   .now-stage { display: none; }
   dialog { height: fit-content; }
@@ -452,9 +470,9 @@ summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .spin { animation: none; border-top-color: var(--accent); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .topbar, .drawer, .selbar, .toast { background: var(--panel); backdrop-filter: none; }
+  .topbar, .drawer, .ask, .selbar, .toast { background: var(--panel); backdrop-filter: none; }
 }
 @media (prefers-contrast: more) {
   :root { --line: var(--muted); }
-  .drawer, .selbar, .toast { background: var(--panel); backdrop-filter: none; }
+  .drawer, .ask, .selbar, .toast { background: var(--panel); backdrop-filter: none; }
 }
