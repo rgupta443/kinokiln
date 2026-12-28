@@ -295,7 +295,7 @@ input[type="range"] { width: 96px; accent-color: var(--accent); }
    Its top edge fades out: it is not a footer, and clicks go through it. */
 body::after {
   content: ""; position: fixed; z-index: 6; left: var(--side-w); right: 0; bottom: 0; height: 112px; pointer-events: none;
-  background: color-mix(in srgb, var(--bg) 72%, transparent); backdrop-filter: blur(14px);
+  background: color-mix(in srgb, var(--bg) 52%, transparent); backdrop-filter: blur(10px);
   mask-image: linear-gradient(to top, #000 72%, transparent);
 }
 .with-chat::after, body:has(.selbar:not([hidden]))::after { display: none; }
