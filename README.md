@@ -358,8 +358,20 @@ thinking:
 | OpenAI | An [OpenAI API key](https://platform.openai.com/api-keys) | OpenAI bills your account in the same way |
 | Local or other | The address of a service that speaks OpenAI's format, such as LM Studio (`http://127.0.0.1:1234/v1`), Ollama (`http://127.0.0.1:11434/v1`) or OpenRouter | Free on your own Mac |
 
-An API key is separate from a Claude or ChatGPT subscription. Pictures, video and sound are always
-made on your Mac and cost nothing.
+Pictures, video and sound are always made on your Mac and cost nothing. With Claude or OpenAI, the
+thinking happens on their servers, so the chat needs a key even though Kinokiln runs on your Mac.
+For no key and no cost, use a local model.
+
+**To get a Claude key:**
+
+1. Open the [API keys page](https://platform.claude.com/settings/keys) and choose **Create key**.
+2. When it asks where your code runs, choose **Somewhere else** ("Use an API key, including with
+   tools that require one"). "Your own machine" signs in with Anthropic's `ant` command-line tool
+   instead, which the chat does not support yet.
+3. Copy the key when it is shown, and paste it in the chat's settings in the studio, nowhere else.
+
+Creating a key is free. What the chat uses comes off the credit on your Anthropic account, which
+you can see and top up on its [billing page](https://platform.claude.com/spending/billing).
 
 If the page does not open, for example after restarting the Mac, start the studio with
 `kinokiln start` (a coding agent does this by itself).
