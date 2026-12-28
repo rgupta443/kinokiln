@@ -44,7 +44,8 @@ interface in it (people, places, atmosphere), and cut that in with `video_assemb
    (missing files and script errors the page reported).
 8. **Finish it with `video_assemble`** (see `kinokiln-edit`): the render as one muted clip,
    the music trimmed to the film with `out_s` and a `fade_out_s`, `loudness_lufs: -16`,
-   and optionally a voice-over with captions. Pass `project` so it can be revised.
+   and optionally a voice-over with captions. Pass `project` so it can be revised, and to
+   `video_motion` and the voice and music calls before it, so the draft collects them.
 9. **Tell the user plainly** where the film and the scene folder are, and what in it is
    not real (see "What is true" below).
 

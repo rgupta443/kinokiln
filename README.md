@@ -85,19 +85,24 @@ see its renders.
 what was made:
 
 - It opens on **Films**: the newest version of each project, and edits and motion graphics
-  made outside one. (With no films yet, it opens on all media.) A project's page lists its
-  versions; "Show pieces" there adds every clip, image, voice line and song they were made
-  from, with the takes that were not used.
+  made outside one. (With no films yet, it opens on all media.) The buttons above them (one-minute
+  film, picture, talking person, music and so on) start a request for you to finish in words.
+- A project starts as a **draft** in the sidebar with the first thing made for it, and its page
+  fills up with every image, clip, voice line and song as they are made.
+- A finished project shows its **film**: a player with every version to choose from, and a
+  download. Turn off "Hide ingredients" to see its **shots in order** and everything made for it.
+  Click a shot to jump to it, then "Change this shot" to say in the chat what should be
+  different, or "Copy for your agent" to paste the request into Claude Code or another agent.
 - The sidebar is the way around: films, all media or one kind, what you starred, each project
   (draft), each character, your own tags, and the Trash, with a count beside each. The
   Mac's memory, pressure level and loaded models sit at the bottom.
 - The library is grouped by day in rows that keep every picture's shape, newest first (or
   oldest, or best rated), at the thumbnail size you choose. A finished video is assembled
   from pieces (start frames, short clips, voice lines, music), and each piece is kept so
-  the edit can be revised. "Hide ingredients", on unless you turn it off, leaves out
-  whatever a later result was made from and its other takes (made from the same prompt but
-  not used, unless you starred them), which is well over half of a busy library; they
-  stay one click away under "Made from" in the result's details, and a search, a tag or a
+  the edit can be revised. "Hide ingredients", on unless you turn it off, leaves only
+  results: it hides whatever a later result was made from, everything made for a project that
+  has a film (used in it or not), other takes, and older versions of a film. What you starred
+  and did not use stays. The pieces are one click away under "Made from" in the result's details, and a search, a tag or a
   character always shows everything.
 - Click a tile's circle (or shift-click for a range, or "Select" beside a day) to act on
   many at once: star, tag, or move to the Trash. Deleting can be undone, and the Trash
@@ -108,7 +113,9 @@ what was made:
   a draft, a character or a waiting job still uses stays in the Trash and is named, so
   emptying it cannot break a later render; a finished result just stops listing a deleted
   piece under "Made from".
-- A tile opens the details: play it, give it a title, rate it, add or remove tags, see what
+- Rest the pointer on a clip to see it move, and press play on a sound to hear it.
+- A tile opens the details: play it, download it, start the next step (animate a picture, change
+  it, use it in a film), give it a title, rate it, add or remove tags, see what
   it was made from and what used it, and step through the library with the arrow keys.
 - The job in progress shows above the library with its progress and a Cancel button;
   "Activity" opens the history, with failures and their errors.
@@ -380,8 +387,16 @@ If the page does not open, for example after restarting the Mac, start the studi
 - Say what you want in plain words. Results appear in the chat and in the library, with the
   progress of whatever is being made. The chat can do everything Claude Code can do with Kinokiln.
 - It goes on working if you close the page. **Stop** ends the reply and cancels what it is making.
-- To start from something you made, open it and choose **Use in chat**. To use a file from
+- To start from something you made, open it and choose **Change it** or another
+  next step. To use a file from
   elsewhere on the Mac, give the chat its full path.
+- **Choose the AI** from the menu in the box at the bottom, or at the top of the chat. It lists the
+  models of every service you have connected, so you can move between Claude, OpenAI and a local
+  model in one click, without pasting a key again. "Settings" beside it is for keys and credit.
+- Claude starts with Opus 5.6, OpenAI with the newest chat model your account has, and a local
+  service with the first one it lists. Another model of the same service answers from the next
+  message on. Another service starts a new chat: earlier ones stay under **History** and go on
+  only with the service they began with.
 - The line under the chat shows about what it has cost, and the credit left. Click it for more: see
   "Spending and credit" below. Each new chat starts by reading about 13,000 tokens of instructions; a one-minute film takes many
   steps and reads far more.

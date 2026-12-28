@@ -154,23 +154,31 @@ function renderPartial() {
   followChat();
 }
 
+// "claude-opus-5-6" as people write it; other services' names are shown as they are.
+const modelName = (id) => {
+  const m = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?$/);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : id;
+};
+
 function renderChatState() {
-  $("#chat-title").textContent = chat.setup ? "Set up the chat" : chat.title || "Chat";
+  const using = chat.settings?.ready ? chat.settings.provider : null;
+  $("#chat-title").textContent = chat.setup ? (using ? "AI and key settings" : "Set up the chat") : chat.title || "Chat";
   $("#chat-title").title = chat.title;
+  $("#chat-ai").hidden = !using || chat.setup;
+  renderPicks();
   $("#chat-stop").hidden = !chat.running;
   $("#chat-send").hidden = chat.running;
   $("#chat-delete").hidden = !chat.id || chat.setup;
   $("#chat-open").classList.toggle("busy", chat.running);
-  const a = chat.settings?.accounts?.[chat.settings.provider];
   const u = chat.usage;
   const k = (n) => n < 1000 ? String(n) : n < 1e6 ? `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)}k` : `${(n / 1e6).toFixed(1)}M`;
   const tokens = u?.input ? `${k(u.input)} tokens read${u.cached ? ` (${k(u.cached)} from cache)` : ""}, ${k(u.output)} written` : "";
   const left = usdLeft(chat.spending);
   const exact = typeof chat.spending?.service?.left === "number";
   $("#chat-foot").replaceChildren(
-    [a?.model, u?.cost ? `this chat ${u.cost < 0.01 ? "" : "about "}${usd(u.cost)}` : tokens].filter(Boolean).join(" · "),
-    left !== null ? el("span", { class: left < 1 ? "low" : "" }, ` · ${exact || left < 0.01 ? "" : "about "}${usd(left)} left`) : "");
-  $("#chat-foot").title = [tokens, "Show spending and credit"].filter(Boolean).join(". ");
+    [u?.cost ? `this chat ${u.cost < 0.01 ? "" : "about "}${usd(u.cost)}` : tokens].filter(Boolean).join(" · "),
+    left !== null ? el("span", { class: left < 1 ? "low" : "" }, `${u?.cost || tokens ? " · " : ""}${exact || left < 0.01 ? "" : "about "}${usd(left)} left`) : "");
+  $("#chat-foot").title = [tokens, "Show spending, credit and settings"].filter(Boolean).join(". ");
 }
 
 function renderAttached() {
@@ -274,18 +282,117 @@ async function showHistory() {
 
 // ---- setting up ----------------------------------------------------------------------
 
-function showSetup(on) {
+// ---- which AI answers ----------------------------------------------------------------
+
+// Connected once, a service can be picked again without its key.
+const connected = (id) => Boolean(chat.settings?.accounts?.[id]?.model);
+
+function renderPicks() {
+  const id = chat.settings?.ready ? chat.settings.provider : null;
+  const name = id ? modelName(chat.settings.accounts[id].model) : "";
+  for (const b of document.querySelectorAll(".ai-pick")) {
+    b.hidden = !chat.settings;
+    b.title = id ? `${SERVICES[id].label} · ${name}. Choose another AI or model` : "Choose the AI that answers";
+    b.setAttribute("aria-haspopup", "menu");
+    b.replaceChildren(el("span", {}, !id ? "Choose an AI" : b.closest(".ask") ? name : `${SERVICES[id].label} · ${name}`), el("i", { "aria-hidden": "true" }, "▾"));
+  }
+}
+
+// The models of every connected service, with the one in use marked. Each list fills in as
+// its service answers.
+async function openPicks(button) {
+  const menu = $("#ai-menu");
+  chat.settings = await api("/api/chat/settings"); // another window may have changed it
+  renderPicks();
+  const ids = Object.keys(SERVICES).filter(connected);
+  if (!ids.length) return openSetup();
+  const lists = Object.fromEntries(ids.map((id) => [id, { models: [{ id: chat.settings.accounts[id].model, name: chat.settings.accounts[id].model }], note: "Loading the others…" }]));
+  const place = () => {
+    const at = button.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px`;
+    const above = at.top > innerHeight / 2;
+    menu.style.top = above ? "auto" : `${at.bottom + 6}px`;
+    menu.style.bottom = above ? `${innerHeight - at.top + 6}px` : "auto";
+    menu.style.maxHeight = `${Math.min(440, (above ? at.top : innerHeight - at.bottom) - 18)}px`;
+  };
+  const draw = () => {
+    const had = menu.contains(document.activeElement) ? document.activeElement.dataset.pick : null;
+    menu.replaceChildren(
+      ...ids.flatMap((id) => [
+        el("h3", {}, SERVICES[id].label),
+        ...lists[id].models.map((m) => {
+          const on = chat.settings.ready && id === chat.settings.provider && m.id === chat.settings.accounts[id].model;
+          return el("button", { role: "menuitemradio", "aria-checked": String(on), "data-pick": `${id} ${m.id}`, onclick: () => attempt(() => usePick(id, m.id)) },
+            el("span", { class: "tick", "aria-hidden": "true" }, on ? "✓" : ""), el("span", {}, m.name.startsWith("claude-") ? modelName(m.name) : m.name.replace(/^Claude /, "")));
+        }),
+        lists[id].note ? el("p", { class: "muted" }, lists[id].note) : "",
+      ]),
+      el("hr"),
+      ...Object.keys(SERVICES).filter((id) => !connected(id)).map((id) =>
+        el("button", { role: "menuitem", "data-pick": id, onclick: () => attempt(() => openSetup(id)) }, el("span", { class: "tick" }, "+"),
+          id === "other" ? "Connect a local or other AI…" : `Add ${id === "claude" ? "a Claude" : "an OpenAI"} key…`)),
+      el("button", { role: "menuitem", "data-pick": "settings", onclick: () => attempt(() => openSetup()) }, el("span", { class: "tick" }), "Keys and settings…"));
+    if (!menu.matches(":popover-open")) return;
+    place();
+    if (had) [...menu.querySelectorAll("button")].find((b) => b.dataset.pick === had)?.focus();
+  };
+  draw();
+  menu.showPopover();
+  place();
+  (menu.querySelector('[aria-checked="true"]') || menu.querySelector("button")).focus();
+  await Promise.all(ids.map(async (id) => {
+    try {
+      const { models } = await api(`/api/chat/models?provider=${id}`);
+      if (models.length) lists[id].models = models;
+      lists[id].note = "";
+    } catch (e) {
+      lists[id].note = e.message;
+    }
+    draw();
+  }));
+}
+
+async function usePick(id, model) {
+  $("#ai-menu").hidePopover();
+  const was = chat.settings.provider;
+  if (chat.settings.ready && was === id && chat.settings.accounts[id].model === model) return;
+  const picks = document.querySelectorAll(".ai-pick");
+  for (const b of picks) b.disabled = true;
+  try {
+    const r = await api("/api/chat/settings", { method: "POST", body: JSON.stringify({ provider: id, model }) });
+    chat.settings = r.settings;
+    chat.models = r.models;
+  } finally {
+    for (const b of picks) b.disabled = false;
+  }
+  const moved = was !== id && chat.id;
+  if (moved) openChat(""); // a conversation stays with the service it began with
+  if (chat.setup) showSetup(false); else renderChatState();
+  refreshSpending();
+  const name = `${SERVICES[id].label} · ${modelName(chat.settings.accounts[id].model)}`;
+  toast(moved ? `${name} answers in a new chat. The earlier one is under History` : `${name} answers from now on`);
+}
+
+async function openSetup(service = chat.settings?.provider || "claude") {
+  if ($("#ai-menu").matches(":popover-open")) $("#ai-menu").hidePopover();
+  if ($("#chat").hidden) await setChat(true);
+  showSetup(true, service);
+}
+
+function showSetup(on, service = chat.settings.provider || "claude") {
   chat.setup = on;
   $("#chat-setup").hidden = !on;
   $("#chat-body").hidden = on;
   $("#chat-history").hidden = true;
-  if (on) renderSetup(chat.settings.provider || "claude"); else renderChat();
+  if (on) renderSetup(service); else renderChat();
 }
 
 function renderSetup(service, error = "") {
   const s = SERVICES[service];
   const a = chat.settings.accounts[service];
   const active = chat.settings.provider === service && a.model;
+  const using = chat.settings.ready ? chat.settings.provider : null;
+  const verb = active ? "Save" : using ? `Switch to ${s.label === "Local or other" ? "this" : s.label}` : "Connect";
   const key = el("input", { type: "password", id: "setup-key", placeholder: a.has_key ? "Saved. Leave empty to keep it" : s.placeholder, autocomplete: "off", spellcheck: "false" });
   const url = el("input", { type: "url", id: "setup-url", autocomplete: "off", spellcheck: "false" });
   url.value = a.base_url;
@@ -302,7 +409,7 @@ function renderSetup(service, error = "") {
     if (!chat.models) api("/api/chat/models").then((r) => { chat.models = r.models; fillModels(r.models); }).catch(() => {});
   }
   const problem = el("p", { class: "err", role: "alert" }, error);
-  const save = el("button", { class: "primary", type: "submit" }, active ? "Save" : "Connect");
+  const save = el("button", { class: "primary", type: "submit" }, verb);
   const form = el("form", { class: "setup", onsubmit: async (e) => {
     e.preventDefault();
     save.disabled = true;
@@ -322,16 +429,17 @@ function renderSetup(service, error = "") {
     } catch (err) {
       problem.textContent = err.message;
       save.disabled = false;
-      save.textContent = active ? "Save" : "Connect";
+      save.textContent = verb;
     }
   } },
     el("div", { class: "seg", role: "group", "aria-label": "Service" }, Object.entries(SERVICES).map(([id, x]) =>
-      el("button", { type: "button", class: id === service ? "on" : "", "aria-pressed": String(id === service), onclick: () => renderSetup(id) }, x.label))),
+      el("button", { type: "button", class: id === service ? "on" : "", "aria-pressed": String(id === service), onclick: () => renderSetup(id) }, x.label, id === using ? el("span", { class: "in-use" }, "in use") : ""))),
     el("p", {}, s.about),
+    using && !active ? el("p", { class: "chat-notice" }, `The chat uses ${using === "other" ? "your local or other service" : SERVICES[using].label} until you switch. Switching starts a new chat. Earlier ones stay under History, and go on only with the service they began with.`) : "",
     service === "other" ? el("label", {}, "Address", url) : "",
     el("label", {}, "API key", key),
     s.keys ? el("a", { href: s.keys, target: "_blank", rel: "noopener noreferrer" }, `Get a key from ${service === "claude" ? "Anthropic" : "OpenAI"}`) : "",
-    active ? el("label", {}, "Model", model) : "",
+    active ? el("label", {}, "Model", model, el("span", { class: "muted" }, "Used for every reply from now on, also in the chat that is open. It does not change which models make your pictures and videos.")) : "",
     service === "other" ? el("label", { class: "check" }, vision, el("span", {}, "This model can look at pictures")) : "",
     el("p", { class: "muted" }, service === "other"
       ? "The key is kept in a file on this Mac that only you can read. What you write, and small previews if the model can look at pictures, go to the address above."
@@ -339,6 +447,14 @@ function renderSetup(service, error = "") {
     problem,
     el("div", { class: "setup-actions" },
       a.has_key ? el("button", { type: "button", class: "danger", onclick: () => attempt(async () => {
+        const ok = await confirmWith({
+          title: `Remove the ${s.company || "saved"} key?`,
+          text: active ? "The chat stops working until you add a key again or connect another service. Your chats, films and pictures stay."
+            : "It is deleted from this Mac. The service in use does not change.",
+          note: s.company ? `The key itself still works. To cancel it, delete it on ${s.company}'s website.` : "",
+          action: "Remove key",
+        });
+        if (!ok) return;
         chat.settings = await api(`/api/chat/settings/${service}`, { method: "DELETE" });
         chat.models = null;
         renderSetup(service);
@@ -408,10 +524,36 @@ async function setChat(open) {
   if (!chat.setup) $("#chat-text").focus();
 }
 
-async function attachToChat(id) {
-  if (!chat.attached.includes(id)) chat.attached.push(id);
+const caretToEnd = (box) => { box.focus(); box.setSelectionRange(box.value.length, box.value.length); };
+
+// Put the start of a request in the chat, with what it is about, for the person to finish.
+// Before the chat is set up, it waits there.
+async function tellChat(text, assetId = "") {
+  if (assetId && !chat.attached.includes(assetId)) chat.attached.push(assetId);
   renderAttached();
   await setChat(true);
+  const box = $("#chat-text");
+  box.value = box.value.trim() ? `${box.value.trimEnd()}\n${text}` : text;
+  growBox();
+  if (chat.setup) toast("Your request will be waiting here once the chat is set up");
+  else caretToEnd(box);
+}
+
+// The usual things to make: each writes the start of the request in the box.
+const STARTERS = [
+  ["film", "One-minute film", "Make a one-minute film about "],
+  ["image", "Picture", "Make a picture of "],
+  ["video", "Video clip", "Make a short clip of "],
+  ["person", "Talking person", "Make a clip of a person looking into the camera and saying: "],
+  ["motion", "Animated explainer", "Make an animated video that explains "],
+  ["mic", "Voice-over", "Read this aloud in a warm, calm voice: "],
+  ["audio", "Music", "Make 30 seconds of music: "],
+];
+function startWith(text) {
+  const box = $("#chat").hidden ? $("#ask-text") : $("#chat-text");
+  box.value = text;
+  if (box.id === "chat-text") growBox();
+  caretToEnd(box);
 }
 
 // From the box under the library: a new chat, opened beside it. Before the chat is set up,
@@ -429,6 +571,16 @@ async function askFromLibrary() {
 
 // ---- wiring --------------------------------------------------------------------------
 
+$("#starters").replaceChildren(...STARTERS.map(([mark, label, text]) =>
+  el("button", { onclick: () => startWith(text) }, icon(mark), label)));
+for (const b of document.querySelectorAll(".ai-pick")) b.addEventListener("click", () => attempt(() => openPicks(b)));
+$("#ai-menu").addEventListener("keydown", (e) => {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const all = [...$("#ai-menu").querySelectorAll("button")];
+  all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
+});
 $("#chat-open").prepend(icon("chat"));
 $("#ask").prepend(icon("chat"));
 $("#ask").addEventListener("submit", (e) => { e.preventDefault(); attempt(askFromLibrary); });
@@ -453,6 +605,15 @@ $("#chat-text").addEventListener("keydown", (e) => {
   // Return sends, unless it is choosing a word in an input method.
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); attempt(sendMessage); }
 });
-$("#d-chat").addEventListener("click", () => attempt(async () => { const { id } = state.current; detail.close(); await attachToChat(id); }));
 
 if (prefs.chat) attempt(() => setChat(true));
+else api("/api/chat/settings").then((s) => { chat.settings = s; renderPicks(); }).catch(() => {});
+
+// ---- start ---------------------------------------------------------------------------
+
+renderNav();
+renderHead();
+refreshStatus();
+setInterval(refreshStatus, 3000);
+setInterval(renderJobs, 30000); // keep relative times fresh
+connectEvents();
