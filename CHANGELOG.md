@@ -4,9 +4,23 @@ What was added, and when. Nothing has been released yet: the first release will 
 
 ## Unreleased
 
+### 28 December 2026
+- **Chat in the studio page**, for people without a coding agent: with your own Claude or OpenAI
+  API key, a local model, or any service that speaks OpenAI's format. It shows about what it has
+  cost, and counts down the credit you enter.
+- Building from source needs Rust 1.94.1 or later.
+- The README says how to connect Codex, VS Code, Cursor, Claude Desktop and LM Studio.
+- Tools wait 50 seconds by default instead of 60, so agents that stop a call after a minute get an
+  answer.
+
 ### 27 December 2026
 - Kinokiln is licensed under Apache-2.0.
 - The README has every install step, with what each one should show.
+- `kinokiln doctor` lists optional models apart from the installed ones, no longer as `missing`.
+- Fixed: building from source did not create the `kinokiln` command. `kinokiln setup --claude`
+  now does, and the README has the full steps.
+- Fixed: a hangup signal ended the studio with nothing in its log. In the background it now keeps
+  running.
 - The studio page says so while models are downloading.
 - Fixed: the full-size originals of Z-Image Turbo and FLUX.2 klein stayed on disk after their
   smaller copies were saved, about 48 GB.

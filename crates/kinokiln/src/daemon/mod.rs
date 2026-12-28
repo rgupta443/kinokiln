@@ -4,6 +4,7 @@ mod api;
 mod assemble;
 mod awake;
 pub mod characters;
+mod chat;
 pub mod memory;
 mod motion;
 pub mod projects;
@@ -59,6 +60,7 @@ pub struct Shared {
     pub shutdown: watch::Sender<bool>,
     /// Memory readings (macOS; scripted in tests).
     pub mem: Arc<dyn Probe>,
+    pub chats: chat::Chats,
 }
 
 impl Shared {
@@ -204,6 +206,7 @@ pub async fn start_with(
         started: Instant::now(),
         shutdown,
         mem,
+        chats: chat::Chats::new(&paths),
     });
 
     let info = DaemonInfo {
@@ -237,20 +240,36 @@ pub async fn start_with(
     })
 }
 
-/// Foreground daemon for the CLI: runs until SIGINT/SIGTERM or `POST /api/shutdown`.
+/// The daemon for the CLI: runs until SIGINT/SIGTERM or `POST /api/shutdown`. A hangup stops
+/// it only in the Terminal window it runs in; in the background it outlives whatever started it.
 pub async fn serve(paths: Paths) -> anyhow::Result<()> {
+    use std::io::IsTerminal;
+    use tokio::signal::unix::{SignalKind, signal};
+    // Before anything else: until these exist, the signals kill the process without a trace.
+    let mut term = signal(SignalKind::terminate())?;
+    let mut hup = signal(SignalKind::hangup())?;
+    let foreground = std::io::stdin().is_terminal();
+    let window_closed = async move {
+        while hup.recv().await.is_some() {
+            if foreground {
+                return;
+            }
+            tracing::info!("hangup ignored");
+        }
+        std::future::pending().await
+    };
     let cfg = Config::load_or_init(&paths.config())?;
     let handle = start(paths, cfg).await?;
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         _ = tokio::signal::ctrl_c() => tracing::info!("interrupted"),
         _ = term.recv() => tracing::info!("terminated"),
+        _ = window_closed => tracing::info!("its Terminal window closed"),
         _ = handle.wait_for_shutdown_request() => tracing::info!("shutdown requested"),
     }
     handle.stop().await
 }
 
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let tmp = path.with_extension("tmp");

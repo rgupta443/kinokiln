@@ -27,15 +27,17 @@ sharp text; load the kinokiln-motion skill first) and assembling \
 finished videos (video_assemble: clips, voice-over, music, captions, titles; pass `project` \
 to keep an edit as a draft and revise it later with `patch`, see projects_list). \
 Generation runs as queued jobs in a local daemon, one at a time. \
-Generate tools wait up to `wait_s` seconds (default 60) and return the finished assets with \
+Generate tools wait up to `wait_s` seconds (default 50) and return the finished assets with \
 small previews; if a job is still running they return its job id, and jobs_wait continues \
-waiting. Jobs keep running if this session ends. \
+waiting. Jobs keep running if this session ends or a call is cut off: if a call times out, find \
+the job with jobs_list instead of submitting it again, and use shorter waits. \
 Anything that takes a file (image, audio, video) accepts an asset id (a_...) or an absolute \
 file path. You cannot hear audio: check speech with audio_transcribe. \
 Every result includes file paths and a gallery URL the user can open. \
 Engines differ in licence: check commercial_ok before suggesting outputs for commercial use.";
 
-const DEFAULT_WAIT_S: u64 = 60;
+/// Under 60 s, where Codex and others give up on a tool call unless told otherwise.
+const DEFAULT_WAIT_S: u64 = 50;
 const MAX_WAIT_S: u64 = 600;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -83,7 +85,7 @@ pub struct ImageGenerateArgs {
     pub steps: Option<u32>,
     /// Extra engine-specific parameters (see the engine's defaults in engines_list).
     pub params: Option<Map<String, Value>>,
-    /// Seconds to wait for the result (default 60, max 600). 0 returns job ids immediately.
+    /// Seconds to wait for the result (default 50, max 600). 0 returns job ids immediately.
     pub wait_s: Option<u64>,
 }
 
@@ -101,7 +103,7 @@ pub struct ImageEditArgs {
     pub seed: Option<i64>,
     pub steps: Option<u32>,
     pub params: Option<Map<String, Value>>,
-    /// Seconds to wait for the result (default 60, max 600).
+    /// Seconds to wait for the result (default 50, max 600).
     pub wait_s: Option<u64>,
 }
 
@@ -124,7 +126,7 @@ pub struct VideoAssembleArgs {
     /// A title for the finished video in the library (with a project, the renders are
     /// titled "<title> v<n>").
     pub title: Option<String>,
-    /// Seconds to wait for the render (default 60, max 600).
+    /// Seconds to wait for the render (default 50, max 600).
     pub wait_s: Option<u64>,
 }
 
@@ -160,7 +162,7 @@ pub struct VideoMotionArgs {
     pub motion_blur: Option<f64>,
     /// A title for the video in the library.
     pub title: Option<String>,
-    /// Seconds to wait for the render (default 60, max 600). A minute of film takes a
+    /// Seconds to wait for the render (default 50, max 600). A minute of film takes a
     /// few minutes: expect a job id back and follow with jobs_wait.
     pub wait_s: Option<u64>,
 }
@@ -200,7 +202,7 @@ pub struct VideoGenerateArgs {
     pub steps: Option<u32>,
     pub negative_prompt: Option<String>,
     pub params: Option<Map<String, Value>>,
-    /// Seconds to wait (default 60, max 600). Clips take minutes: expect job ids back and
+    /// Seconds to wait (default 50, max 600). Clips take minutes: expect job ids back and
     /// follow with jobs_wait.
     pub wait_s: Option<u64>,
 }
@@ -231,7 +233,7 @@ pub struct SpeechGenerateArgs {
     pub engine: Option<String>,
     pub seed: Option<i64>,
     pub params: Option<Map<String, Value>>,
-    /// Seconds to wait (default 60, max 600).
+    /// Seconds to wait (default 50, max 600).
     pub wait_s: Option<u64>,
 }
 
@@ -259,7 +261,7 @@ pub struct MusicGenerateArgs {
     pub seed: Option<i64>,
     pub steps: Option<u32>,
     pub params: Option<Map<String, Value>>,
-    /// Seconds to wait (default 60, max 600).
+    /// Seconds to wait (default 50, max 600).
     pub wait_s: Option<u64>,
 }
 
@@ -272,7 +274,7 @@ pub struct AudioTranscribeArgs {
     pub engine: Option<String>,
     /// Include per-word timings in the result (default false; always stored on the job).
     pub words: Option<bool>,
-    /// Seconds to wait (default 60, max 600).
+    /// Seconds to wait (default 50, max 600).
     pub wait_s: Option<u64>,
 }
 
@@ -289,7 +291,7 @@ pub struct VideoLipsyncArgs {
     /// Where to stop in the audio, in seconds (default its end). The result is this long.
     pub audio_out_s: Option<f64>,
     pub engine: Option<String>,
-    /// Seconds to wait (default 60, max 600).
+    /// Seconds to wait (default 50, max 600).
     pub wait_s: Option<u64>,
 }
 
@@ -326,7 +328,7 @@ pub struct ImageTransformArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct JobsWaitArgs {
     pub job_ids: Vec<String>,
-    /// Seconds to wait (default 60, max 600).
+    /// Seconds to wait (default 50, max 600).
     pub timeout_s: Option<u64>,
     /// Include image previews of finished assets (default true).
     pub previews: Option<bool>,

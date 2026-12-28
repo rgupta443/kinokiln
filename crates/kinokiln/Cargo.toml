@@ -7,6 +7,7 @@ repository = "https://github.com/rgupta443/kinokiln"
 
 [dependencies]
 ab_glyph = "0.2.32"
+anthropic = { version = "0.5", default-features = false, features = ["rustls"] }
 anyhow = "1.0.105"
 axum = "0.8.9"
 base64 = "0.23.1"
@@ -18,7 +19,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 json-patch = "5.0.0"
 libc = "0.2.191"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
-rmcp = { version = "3.12.0", features = ["server", "transport-io", "macros"] }
+rmcp = { version = "3.12.0", features = ["server", "transport-io", "macros", "client"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }

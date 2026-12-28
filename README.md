@@ -5,7 +5,9 @@
 A local generative media studio for Apple Silicon, driven by Claude Code. You ask Claude
 for images, video clips, voice-overs and music, and finished edits made from them; Kinokiln
 runs the models on your Mac's GPU and keeps everything in a searchable library with a live
-gallery.
+gallery. It is a standard MCP server, so [other AI agents](#other-ai-agents) on the same Mac, such
+as Codex, Cursor or LM Studio, can use it too. Without any agent, use the
+[chat in the studio page](#chat-in-the-studio) with your own API key or a local model.
 
 ```
 Claude Code ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln serve (daemon) ──NDJSON──▶ Python model workers (MLX)
@@ -176,8 +178,9 @@ Closing the lid still puts the Mac to sleep; the job continues when it wakes.
 ## Install
 
 Eight steps. Run them in Terminal, in order; each says what you should see before you go on.
-The program takes a few minutes. The models are the long part: about 98 GB for the whole suggested
-set, which took 42 minutes on the Mac Kinokiln is developed on.
+The program takes a few minutes. The models are the long part: about 98 GB to download for the whole
+suggested set, which took 40 to 55 minutes on the Mac Kinokiln is developed on. They take
+64 GB once installed, because some are saved in a smaller form.
 
 You need a Mac with Apple Silicon (M1 or later), macOS 14 or later, and 110 GB of free disk
 space for the whole suggested set. What to expect from its memory:
@@ -226,6 +229,10 @@ You should see a version of each.
 
 ### Step 4. Claude Code
 
+To use only another agent, or the [chat in the studio page](#chat-in-the-studio), skip this step;
+setup then notes that Claude Code was not found, which is fine. Connect another agent after step 7,
+as in [Other AI agents](#other-ai-agents).
+
 Install [Claude Code](https://claude.com/claude-code) and sign in, then check:
 
 ```bash
@@ -237,28 +244,35 @@ background, to render motion graphics.
 
 ### Step 5. Kinokiln
 
+This installs the ready-made program. To build it yourself instead, follow
+[Build from source](#build-from-source), then come back to step 6.
+
 ```bash
 curl -fsSL https://github.com/rgupta443/kinokiln/releases/latest/download/install.sh | bash
 ```
 
-This downloads the program into `~/Kinokiln/app`, creates its Python environment and connects
-Claude Code. You should see `Claude Code skills linked` and `Claude Code connected`.
+This downloads the program into `~/Kinokiln/app`, creates its Python environment and the
+`kinokiln` command, and connects Claude Code. You should see `Command ready` (or `Command linked`
+with a line to run), `Claude Code skills linked` and `Claude Code connected`.
 
 ### Step 6. The models
 
-The installer then lists every model with its size, marks the ones suggested for your Mac's
+Setup then lists every model with its size, marks the ones suggested for your Mac's
 memory, and asks:
 
 ```
 Download the suggested ones now? [yes / no / names from the list]
 ```
 
-- `yes` downloads the suggested set.
+- `yes` downloads the suggested set: pictures and edits, video, voices, music and transcription.
+  It leaves out four optional models, for dubbing, background removal, upscaling and a newer video
+  model. You can add those at any time: see [More models](#more-models).
 - Names, such as `z-image-turbo qwen3-tts`, download only those.
 - `no`, or just Return, downloads nothing. Run `kinokiln setup` later to be asked again.
 
 Watch the progress at <http://127.0.0.1:7788/>. That page is the studio, where your films,
-images and sounds appear; it runs on your Mac only. When you see `Kinokiln is installed`, go on.
+images and sounds appear; it runs on your Mac only. When you see `Kinokiln is installed`,
+go on. (From source, that line does not appear: go on when setup ends and the prompt is back.)
 
 ### Step 7. Check it
 
@@ -266,8 +280,10 @@ images and sounds appear; it runs on your Mac only. When you see `Kinokiln is in
 kinokiln doctor
 ```
 
-The checks should start with `ok`, and each model you chose should say `installed`. A `note` is
-information, not a problem. If the command is not found, run this and open a new Terminal window:
+The checks should start with `ok`, and the models you chose should be under `Models installed`.
+Those under `Optional, not installed` are extras you can add later (see
+[More models](#more-models)). A `note` is information, not a problem. If the command is not found,
+run this and open a new Terminal window:
 
 ```bash
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
@@ -275,7 +291,8 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
 
 ### Step 8. Make something
 
-Start a **new** Claude Code session (one that was already open does not have the tools):
+Without Claude Code, open <http://127.0.0.1:7788/> and ask in the box at the bottom (see
+[Chat in the studio](#chat-in-the-studio)). With it, start a **new** session (one that was already open does not have the tools):
 
 ```bash
 claude
@@ -291,7 +308,12 @@ It should appear in the studio in about a minute. Then try a clip:
 
 ### More models
 
-These are not in the suggested set. Install one with `kinokiln pull <name>`, or ask Claude.
+These are optional and not in the suggested set, so `kinokiln doctor` lists them as not installed
+until you add them. Install one with its name, or ask Claude to:
+
+```bash
+kinokiln pull musetalk
+```
 
 | Name | What it adds | Size |
 |---|---|---|
@@ -320,21 +342,169 @@ To update, run the command of step 5 again; your films and models stay. To remov
 bash ~/Kinokiln/app/install.sh --uninstall
 ```
 
+If you built from source, see [Build from source](#build-from-source) for both.
+
 That leaves your films, projects and models in `~/Kinokiln`. Delete that folder to remove them too.
+
+## Chat in the studio
+
+The studio page has its own assistant, for people who do not use a coding agent. Open
+<http://127.0.0.1:7788/> and write in the box at the bottom, "What would you like to make?", or
+choose **Chat** at the top. The first time, it asks which service should do the
+thinking:
+
+| Service | What you need | Cost |
+|---|---|---|
+| Claude | An [Anthropic API key](https://platform.claude.com/settings/keys) | Anthropic bills your account for what the chat reads and writes |
+| OpenAI | An [OpenAI API key](https://platform.openai.com/api-keys) | OpenAI bills your account in the same way |
+| Local or other | The address of a service that speaks OpenAI's format, such as LM Studio (`http://127.0.0.1:1234/v1`), Ollama (`http://127.0.0.1:11434/v1`) or OpenRouter | Free on your own Mac |
+
+Pictures, video and sound are always made on your Mac and cost nothing. With Claude or OpenAI, the
+thinking happens on their servers, so the chat needs a key even though Kinokiln runs on your Mac.
+For no key and no cost, use a local model.
+
+**To get a Claude key:**
+
+1. Open the [API keys page](https://platform.claude.com/settings/keys) and choose **Create key**.
+2. When it asks where your code runs, choose **Somewhere else** ("Use an API key, including with
+   tools that require one"). "Your own machine" signs in with Anthropic's `ant` command-line tool
+   instead, which the chat does not support yet.
+3. Copy the key when it is shown, and paste it in the chat's settings in the studio, nowhere else.
+
+Creating a key is free. What the chat uses comes off the credit on your Anthropic account, which
+you can see and top up on its [billing page](https://platform.claude.com/spending/billing).
+
+If the page does not open, for example after restarting the Mac, start the studio with
+`kinokiln start` (a coding agent does this by itself).
+
+- Say what you want in plain words. Results appear in the chat and in the library, with the
+  progress of whatever is being made. The chat can do everything Claude Code can do with Kinokiln.
+- It goes on working if you close the page. **Stop** ends the reply and cancels what it is making.
+- To start from something you made, open it and choose **Use in chat**. To use a file from
+  elsewhere on the Mac, give the chat its full path.
+- The line under the chat shows about what it has cost, and the credit left. Click it for more: see
+  "Spending and credit" below. Each new chat starts by reading about 13,000 tokens of instructions; a one-minute film takes many
+  steps and reads far more.
+
+**Your key** is kept in `~/Kinokiln/chat.json`, which only your user account can read. It is sent
+only to the service it belongs to, and never shown again in the page; "Remove key" in the chat's
+settings deletes it. What you write, and small previews of the results if the model can look at
+pictures, go to the service you chose. Chats are saved in `~/Kinokiln/chats`.
+
+**Spending and credit.** Anthropic and OpenAI do not let an app read the credit on your account. So
+the chat adds up what its own replies cost, from the published prices, and you can enter the credit
+you have now (say $100) to have it count down. These are estimates: replies you stop halfway,
+models whose price Kinokiln does not know, and anything else that uses your account are not
+counted. The settings link to the exact balance. With OpenRouter you see its own figures.
+
+**Local models** need to be able to call tools and to have a context of 32,000 tokens or more
+(LM Studio and Ollama use less unless you raise it). They share the Mac's memory with Kinokiln's
+models, and small ones make more mistakes.
+
+## Other AI agents
+
+Finish steps 1 to 7 first. Every agent below starts the same program, `kinokiln mcp`, and shares
+the same models, films and studio page. The agent must run on this Mac: a chat website or a cloud
+agent cannot reach Kinokiln.
+
+**Codex**
+
+```bash
+codex mcp add kinokiln -- "$HOME/.local/bin/kinokiln" mcp
+mkdir -p ~/.agents/skills
+ln -sfn ~/.claude/skills/kinokiln-* ~/.agents/skills/
+```
+
+The last two lines give Codex Kinokiln's skills, the guides for making good pictures and films.
+Codex gives up on a tool after 60 seconds. To let it wait for a clip in one go, open
+`~/.codex/config.toml` and add the last line here:
+
+```toml
+[mcp_servers.kinokiln]
+command = "/Users/you/.local/bin/kinokiln"
+args = ["mcp"]
+tool_timeout_sec = 660
+```
+
+Check with `codex mcp list`, then start a new Codex session.
+
+**VS Code (Copilot)**
+
+```bash
+code --add-mcp "{\"name\":\"kinokiln\",\"command\":\"$HOME/.local/bin/kinokiln\",\"args\":[\"mcp\"]}"
+```
+
+**Cursor, Claude Desktop and LM Studio**
+
+Print the settings with your own folder filled in:
+
+```bash
+cat <<END
+{
+  "mcpServers": {
+    "kinokiln": { "command": "$HOME/.local/bin/kinokiln", "args": ["mcp"] }
+  }
+}
+END
+```
+
+Put them in the agent's settings file, then restart it. If the file already has `mcpServers`, add
+only the `kinokiln` line inside it.
+
+| Agent | Settings file |
+|---|---|
+| Cursor | `~/.cursor/mcp.json` |
+| Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| LM Studio | In the app: Program tab, Install, Edit mcp.json |
+
+Most other agents that support local (stdio) MCP servers take the same command and arguments.
+
+**Local models** (LM Studio and others). Choose a model that can call tools. The list of
+Kinokiln's tools alone takes about 10,000 tokens, so give it a context of 32,000 or more. The
+model also shares the Mac's memory with Kinokiln's: on 36 GB, use a small one.
+
+**What has been tried.** Kinokiln is developed with Claude Code. Codex connects and finds all the
+tools and skills, and the VS Code command writes the right settings; making a film from start to
+finish has only been done with Claude Code. The others follow those agents' own documentation.
+
+To disconnect Codex: `codex mcp remove kinokiln && rm ~/.agents/skills/kinokiln-*`. For the others,
+delete the `kinokiln` entry.
 
 ## Build from source
 
-Requires Rust, [uv](https://docs.astral.sh/uv/) and ffmpeg.
+Do steps 1 to 4 of the [install](#install) first. You also need [Rust](https://rustup.rs) 1.94.1 or
+later (`rustc --version` shows yours). Then, in place of step 5:
 
 ```bash
+git clone https://github.com/rgupta443/kinokiln.git
+cd kinokiln
 cargo build --release
-target/release/kinokiln setup      # creates the Python environment, offers the models
-target/release/kinokiln doctor
-target/release/kinokiln smoke      # generates a test image and prints the gallery URL
+target/release/kinokiln setup --claude   # Python environment, `kinokiln` command, Claude Code, models
 ```
 
-Open this folder in Claude Code and approve the `kinokiln` MCP server when asked. The daemon
-starts on the first tool call.
+Setup asks which models to download, as in step 6. Go on from there. `kinokiln smoke` makes a test
+image without any model, to check the program alone.
+
+Keep the folder: the program runs from it. If `kinokiln` is not found, run the line that setup
+printed, or use `target/release/kinokiln` from this folder.
+
+To update, or after changing the code:
+
+```bash
+git pull
+cargo build --release
+target/release/kinokiln setup --claude
+```
+
+To remove the program:
+
+```bash
+kinokiln stop
+claude mcp remove --scope user kinokiln
+rm ~/.claude/skills/kinokiln-* ~/.local/bin/kinokiln
+```
+
+Then delete the source folder. Your films, projects and models stay in `~/Kinokiln`.
 
 `scripts/package.sh` builds the archive that `install.sh` downloads. A release carries that
 archive, its `.sha256` and `install.sh`.
