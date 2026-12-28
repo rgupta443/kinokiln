@@ -478,6 +478,9 @@ async fn render(ctx: &mut Ctx<'_>, job: &Job, started: Instant) -> Result<(), Ru
             ..Default::default()
         },
     )?;
+    if let (Some(p), Some(session)) = (&project, job.request["session"].as_str()) {
+        shared.store.claim_pieces(p, &asset.id, session)?;
+    }
     shared.emit_asset(&asset);
     shared.store.finish_job(
         &job.id,

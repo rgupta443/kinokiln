@@ -130,8 +130,9 @@ and burns in the words. Transcription runs automatically and only once per file.
 
 ## Drafts: revising an edit
 
-Give any edit worth revising a `project` name. The timeline is saved under it, and every
-render becomes a numbered version (`project_version` in the result, titled
+Give any edit worth revising a `project` name, and pass the same name to every call that makes
+a still, clip, voice line or music for it: the first one starts the draft, which collects
+them. The timeline is saved under it, and every render becomes a numbered version (`project_version` in the result, titled
 "<title> v<n>", tagged `project:<id>` so the gallery shows them together).
 
 - **Change it** with `video_assemble(project="coffee-ad", patch=[...])`: JSON Patch

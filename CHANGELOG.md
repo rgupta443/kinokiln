@@ -8,6 +8,9 @@ What was added, and when. Nothing has been released yet: the first release will 
 - **Chat in the studio page**, for people without a coding agent: with your own Claude or OpenAI
   API key, a local model, or any service that speaks OpenAI's format. It shows about what it has
   cost, and counts down the credit you enter.
+- A project starts as a draft with the first thing made for it (`project` on every tool that
+  makes something) and collects its pieces. "Hide ingredients" then hides everything made for a
+  finished film, used or not, and its older versions.
 - Building from source needs Rust 1.94.1 or later.
 - The README says how to connect Codex, VS Code, Cursor, Claude Desktop and LM Studio.
 - Tools wait 50 seconds by default instead of 60, so agents that stop a call after a minute get an

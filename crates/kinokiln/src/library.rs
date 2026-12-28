@@ -147,6 +147,15 @@ impl Library {
             }
         }
 
+        // What the job was for, when it named a project.
+        let piece_of = match &prov.job_id {
+            Some(job) => self.store.get_job(job)?.and_then(|j| {
+                let named = j.request.get("project").and_then(Value::as_str);
+                named.map(str::to_string)
+            }),
+            None => None,
+        };
+
         let asset = Asset {
             id: id.clone(),
             kind: kind.into(),
@@ -170,6 +179,7 @@ impl Library {
             rating: None,
             character_id: prov.character_id.clone(),
             project: prov.project.clone(),
+            piece_of,
             meta: {
                 let mut m = if prov.meta.is_null() {
                     json!({})

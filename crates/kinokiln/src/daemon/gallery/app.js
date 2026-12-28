@@ -18,7 +18,6 @@ const address = new URLSearchParams(location.search);
 const state = {
   // films | all | image | video | audio | starred | trash
   view: address.get("view") || (address.get("tag") ? "all" : "films"),
-  pieces: false, // on a project's page: also what its renders were made from
   tag: address.get("tag") || "", // e.g. "character:maya" (tools link to ?tag=)
   query: address.get("q") || "",
   assets: [], done: false, token: 0,
@@ -125,6 +124,8 @@ const character = () => state.characters.find((c) => `character:${c.id}` === sta
 const project = () => state.projects.find((p) => p.tag === state.tag);
 // Ingredients are only hidden when browsing: a search, a tag or the trash shows everything.
 const hidingIngredients = () => prefs.finished && !state.tag && !state.query && !["trash", "films"].includes(state.view);
+// A draft shows its pieces. Once there is a film, they are ingredients like any other.
+const showingPieces = () => { const p = project(); return Boolean(p && !state.query && !(p.done && prefs.finished)); };
 // Searching from Films looks through everything.
 const onlyFilms = () => state.view === "films" && !state.tag && !state.query;
 const isFilm = (a) => ["assembled", "motion"].includes(a.origin) && a.duration_s > 1;
@@ -132,7 +133,6 @@ const isFilm = (a) => ["assembled", "motion"].includes(a.origin) && a.duration_s
 function go(to) {
   Object.assign(state, to);
   if (to.tag) state.view = "all";
-  if ("tag" in to) state.pieces = false;
   clearSelection();
   const url = new URL(location.href);
   for (const [key, value] of [["view", state.view === (state.tag ? "all" : "films") ? "" : state.view], ["tag", state.tag], ["q", state.query]]) {
@@ -179,8 +179,8 @@ function renderNav() {
   $("#nav").replaceChildren(...[
     navSection("library", null, VIEWS.map(view)),
     navSection("projects", "Projects", state.projects.map((p) => navItem({
-      label: p.title || p.name, lead: thumb(p.latest?.asset_id, "▶"), count: p.versions,
-      title: p.notes || `${p.name}: ${plural(p.versions, "version")}`,
+      label: p.title || p.name, lead: thumb(p.latest?.asset_id, "▶"), count: p.done ? p.versions : "draft",
+      title: p.notes || `${p.name}: ${p.done ? plural(p.versions, "version") : "draft"}`,
       on: state.tag === p.tag, onclick: () => go({ tag: p.tag }),
     }))),
     navSection("characters", "Characters", state.characters.map((ch) => navItem({
@@ -208,15 +208,15 @@ function renderHead() {
     note = ch.description || "";
   } else if (pr) {
     title = pr.title || pr.name;
-    sub = `Project · ${plural(pr.versions, "version")}${pr.changed_since_render ? " · edited since the last render" : ""}`;
-    note = pr.notes || "";
+    sub = pr.done ? `Project · ${plural(pr.versions, "version")}${pr.changed_since_render ? " · edited since the last render" : ""}` : "Draft · no film yet";
+    note = pr.notes || (pr.done ? "" : "Everything made for it appears here. When the film is done, Hide ingredients puts the pieces away.");
   } else if (state.tag) {
     title = state.tag;
     sub = "Tag";
   } else {
     const v = [...VIEWS, TRASH].find((x) => x.id === state.view) || VIEWS[0];
     title = v.label;
-    if (onlyFilms()) note = "The newest version of each film. Open its project to see earlier versions and the pieces it was made from.";
+    if (onlyFilms()) note = "The newest version of each film. Open its project to see earlier versions, and turn off Hide ingredients there to see its pieces.";
     sub = c && !state.query ? plural(v.count(c), v.id === "films" ? "film" : "item") : "";
     if (state.view === "trash") {
       const t = state.trash;
@@ -233,12 +233,11 @@ function renderHead() {
       note && el("p", { class: "note", title: note }, note)),
   );
   const browsing = !state.tag && !state.query && !["trash", "films"].includes(state.view);
-  $("#pieces").closest("label").hidden = !pr || Boolean(state.query);
-  $("#pieces").checked = state.pieces;
-  $("#finished").closest("label").hidden = !browsing || !c || (!c.ingredients && !prefs.finished);
+  const done = Boolean(pr?.done) && !state.query;
+  $("#finished").closest("label").hidden = !done && (!browsing || !c || (!c.ingredients && !prefs.finished));
   $("#empty-trash").hidden = state.view !== "trash" || !c?.trash;
   $("#finished").checked = prefs.finished;
-  $("#finished-label").textContent = c?.ingredients ? `Hide ingredients (${c.ingredients})` : "Hide ingredients";
+  $("#finished-label").textContent = c?.ingredients && !done ? `Hide ingredients (${c.ingredients})` : "Hide ingredients";
   $("#sort").value = prefs.sort;
   $("#size").value = prefs.size;
 }
@@ -260,9 +259,11 @@ let countsTimer;
 const countsSoon = () => { clearTimeout(countsTimer); countsTimer = setTimeout(() => loadCounts().catch(() => {}), 250); };
 
 async function loadProjects() {
+  const before = showingPieces();
   state.projects = (await api("/api/projects")).projects;
   renderNav();
   renderHead();
+  if (showingPieces() !== before) loadAssets(); // the film is done, or the page opened here
 }
 
 async function loadCharacters() {
@@ -394,7 +395,7 @@ function assetsUrl(limit, offset) {
   if (state.view === "starred") q.set("min_rating", "1");
   if (state.view === "trash") q.set("deleted", "only");
   if (state.query) q.set("q", state.query);
-  if (state.tag && state.pieces && !state.query) q.set("pieces_of", project()?.id || "");
+  if (showingPieces()) q.set("pieces_of", project().id);
   else if (state.tag) q.set("tag", state.tag);
   if (onlyFilms()) q.set("films", "true");
   if (hidingIngredients()) q.set("finished", "true");
@@ -544,7 +545,7 @@ function matches(a) {
   if (["image", "video", "audio"].includes(state.view) && a.kind !== state.view) return false;
   if (state.view === "starred" && !(a.rating > 0)) return false;
   if (onlyFilms() && !isFilm(a)) return false;
-  if (state.tag && !state.pieces && !(a.tags || []).includes(state.tag)) return false;
+  if (state.tag && !showingPieces() && !(a.tags || []).includes(state.tag)) return false;
   if (state.query) {
     const hay = `${a.prompt || ""} ${a.title || ""} ${(a.tags || []).join(" ")} ${a.id}`.toLowerCase();
     if (!hay.includes(state.query.toLowerCase())) return false;
@@ -560,7 +561,7 @@ function applyAsset(asset, isNews = false) {
   else if (i >= 0) { state.assets.splice(i, 1); state.selected.delete(asset.id); }
   else if (fits && isNews) {
     // A new result can turn what it was made from into ingredients, and may not sort first.
-    if (hidingIngredients() || onlyFilms() || state.pieces || prefs.sort !== "newest") return refreshSoon();
+    if (hidingIngredients() || onlyFilms() || showingPieces() || prefs.sort !== "newest") return refreshSoon();
     state.assets.unshift(asset);
   } else return;
   renderGrid();
@@ -831,6 +832,8 @@ function connectEvents() {
       state.jobs.set(ev.job.id, ev.job);
       renderJobs();
       chatJobChanged(ev.job.id);
+      const draft = ev.job.request?.project;
+      if (draft && !state.projects.some((p) => p.id === draft)) loadProjects().catch(() => {}); // a new one
     } else if (ev.type === "asset") {
       applyAsset(ev.asset, true);
       countsSoon();
@@ -851,7 +854,6 @@ $("#search").addEventListener("input", (e) => {
   searchTimer = setTimeout(() => go({ query: e.target.value.trim() }), 200);
 });
 $("#finished").addEventListener("change", (e) => { prefs.finished = e.target.checked; savePrefs(); loadCounts().catch(() => {}); loadAssets(); });
-$("#pieces").addEventListener("change", (e) => { state.pieces = e.target.checked; clearSelection(); loadAssets(); });
 $("#sort").addEventListener("change", (e) => { prefs.sort = e.target.value; savePrefs(); loadAssets(); });
 $("#size").addEventListener("input", (e) => {
   prefs.size = Number(e.target.value);

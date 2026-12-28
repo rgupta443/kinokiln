@@ -100,7 +100,8 @@ pub struct LibraryCounts {
     pub video: i64,
     pub audio: i64,
     pub starred: i64,
-    /// Live assets that something else in the library was made from, and their other takes.
+    /// Live assets that something else in the library was made from, their other takes, and
+    /// what a finished project leaves behind.
     pub ingredients: i64,
     /// Finished films: the newest render of each project, and edits outside projects.
     pub films: i64,
@@ -140,7 +141,11 @@ pub struct Asset {
     pub tags: Vec<String>,
     pub rating: Option<i64>,
     pub character_id: Option<String>,
+    /// The project this is a render of.
     pub project: Option<String>,
+    /// The project this was made for, used in it or not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piece_of: Option<String>,
     /// Engine-specific extras (steps, guidance, timings...).
     pub meta: Value,
     pub created_at: f64,
@@ -180,6 +185,12 @@ pub struct NewJob {
     /// line in the prompt naming who is who.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub characters: Vec<String>,
+    /// The project (name or id) this is made for; a new name starts a draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Which agent's session asked, to tell what was made for a project it did not name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
