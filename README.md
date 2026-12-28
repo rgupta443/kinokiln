@@ -361,6 +361,9 @@ thinking:
 An API key is separate from a Claude or ChatGPT subscription. Pictures, video and sound are always
 made on your Mac and cost nothing.
 
+If the page does not open, for example after restarting the Mac, start the studio with
+`kinokiln start` (a coding agent does this by itself).
+
 - Say what you want in plain words. Results appear in the chat and in the library, with the
   progress of whatever is being made. The chat can do everything Claude Code can do with Kinokiln.
 - It goes on working if you close the page. **Stop** ends the reply and cancels what it is making.
