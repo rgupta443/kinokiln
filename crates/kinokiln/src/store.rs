@@ -608,6 +608,21 @@ impl Store {
             .optional()?)
     }
 
+    /// The video fetched from a link, if it is still here.
+    pub fn find_asset_by_link(&self, link: &str) -> anyhow::Result<Option<Asset>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                &format!(
+                    "SELECT {ASSET_COLS} FROM assets WHERE json_extract(meta, '$.link') = ?1 \
+                     AND deleted_at IS NULL LIMIT 1"
+                ),
+                [link],
+                asset_from_row,
+            )
+            .optional()?)
+    }
+
     pub fn find_asset_by_sha(&self, sha256: &str) -> anyhow::Result<Option<Asset>> {
         let conn = self.conn.lock().unwrap();
         Ok(conn

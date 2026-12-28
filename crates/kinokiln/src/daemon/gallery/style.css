@@ -284,6 +284,13 @@ input[type="range"] { width: 96px; accent-color: var(--accent); }
 .shot-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 74px; align-content: start; padding: 12px 0 0; font-size: 13px; }
 .shot-bar p { flex-basis: 100%; margin: 0; max-width: 90ch; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
+/* ---- a file being dropped --- */
+
+.drop { position: fixed; inset: 12px; z-index: 60; display: grid; place-items: center; pointer-events: none; border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--bg) 82%, transparent); }
+.drop p { display: grid; gap: 4px; text-align: center; font-size: 15px; }
+.drop b { font-size: 22px; }
+.add-file { display: inline-grid; place-items: center; flex: none; }
+
 /* ---- a plan --------------------------------------------------------------------- */
 
 .plans-waiting { display: grid; gap: 8px; padding: 10px 0 2px; }

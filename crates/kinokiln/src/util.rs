@@ -29,6 +29,14 @@ pub fn random_token() -> std::io::Result<String> {
     Ok(hex::encode(buf))
 }
 
+pub fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let t: String = s.chars().take(max).collect();
+    format!("{t}…")
+}
+
 pub fn random_u64() -> u64 {
     use std::io::Read;
     let mut buf = [0u8; 8];

@@ -10,6 +10,7 @@ mod motion;
 pub mod projects;
 pub mod protocol;
 mod runner;
+pub mod study;
 pub mod submit;
 mod trash;
 

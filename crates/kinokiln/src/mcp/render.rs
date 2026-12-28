@@ -154,6 +154,15 @@ pub fn job_summary(j: &Job, base: &str) -> Value {
             o.insert(k.into(), v.clone());
         }
     }
+    if j.kind == "video.study" {
+        o.insert(
+            "then".into(),
+            json!(format!(
+                "when it has finished, call video_study(video={}) again for the result",
+                j.params["video"]
+            )),
+        );
+    }
     if let Some(r) = &j.result {
         let words = j
             .params

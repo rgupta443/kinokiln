@@ -63,6 +63,7 @@ const el = (tag, attrs = {}, ...children) => {
 };
 
 const ICONS = {
+  study: '<circle cx="7" cy="7" r="4.5"/><path d="m10.4 10.4 3.4 3.4M5.8 5.2v3.6L8.9 7z"/>',
   chat: '<path d="M3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5H8l-3.2 2.6V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3z"/>',
   film: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 3v10M11 3v10M2 6.3h3M2 9.7h3M11 6.3h3M11 9.7h3"/>',
   grid: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/>',
@@ -117,7 +118,7 @@ const dayLabel = (ts) => {
 
 // What a job without a prompt is doing, in words.
 const JOB_NAMES = {
-  "audio.transcribe": "Transcribe audio", "video.lipsync": "Lip-sync a video", "video.motion": "Render motion graphics", "image.transform": "Transform an image",
+  "audio.transcribe": "Transcribe audio", "video.lipsync": "Lip-sync a video", "video.motion": "Render motion graphics", "video.study": "Study a video", "image.transform": "Transform an image",
   upscale: "Upscale an image", remove_background: "Remove a background", crop: "Crop an image", resize: "Resize an image",
 };
 const jobName = (j) => (j.kind === "engine.pull" ? `Install ${j.engine || "an engine"}` : JOB_NAMES[j.params?.op] || JOB_NAMES[j.kind] || j.kind);

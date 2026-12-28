@@ -27,7 +27,7 @@ const SERVICES = {
 const TOOL_NAMES = {
   image_generate: "Making a picture", image_edit: "Editing a picture", image_transform: "Transforming a picture",
   video_generate: "Making a clip", video_lipsync: "Matching lips to a voice", video_motion: "Rendering motion graphics",
-  video_assemble: "Putting the film together", speech_generate: "Recording a voice", music_generate: "Composing music",
+  video_assemble: "Putting the film together", video_study: "Studying a video", speech_generate: "Recording a voice", music_generate: "Composing music",
   audio_transcribe: "Listening to the words", engines_pull: "Installing a model", engines_list: "Checking the models",
   presets_list: "Looking through the styles", characters_list: "Looking up characters", character_save: "Saving a character",
   assets_search: "Searching the library", assets_get: "Looking at a file", assets_import: "Adding a file", assets_update: "Updating the library",
@@ -546,6 +546,7 @@ async function tellChat(text, assetId = "") {
 // The usual things to make: each writes the start of the request in the box.
 const STARTERS = [
   ["film", "One-minute film", "Make a one-minute film about "],
+  ["study", "Learn from a reel", "Study this reel and plan a new film built the same way, with a new story and new characters. The reel (paste its link, or drop its file on this page): "],
   ["image", "Picture", "Make a picture of "],
   ["video", "Video clip", "Make a short clip of "],
   ["person", "Talking person", "Make a clip of a person looking into the camera and saying: "],
@@ -566,11 +567,34 @@ async function askFromLibrary() {
   const text = $("#ask-text").value.trim();
   await setChat(true);
   if (!text) return;
-  if (chat.id) openChat("");
+  if (chat.id && !chat.attached.length) openChat("");
   $("#chat-text").value = text;
   $("#ask-text").value = "";
   growBox();
   if (!chat.setup) await sendMessage();
+}
+
+// Files dropped on the page go into the library and wait in the chat for what to do with them.
+async function addFiles(files) {
+  const added = [];
+  for (const f of files) {
+    toast(`Adding ${f.name}…`);
+    try {
+      added.push((await api(`/api/assets/upload?name=${encodeURIComponent(f.name)}`, { method: "POST", body: f, headers: { "content-type": "application/octet-stream" } })).asset);
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+  if (!added.length) return;
+  if (chat.running) return toast("Added to the library");
+  for (const a of added) if (!chat.attached.includes(a.id)) chat.attached.push(a.id);
+  // A video dropped with nothing written is most often one to learn from.
+  const written = $("#ask-text").value.trim() || $("#chat-text").value.trim();
+  const learn = added.length === 1 && added[0].kind === "video" && !written;
+  $("#ask-text").value = "";
+  $("#chat-text").value = written;
+  await tellChat(learn ? "Study this video and plan a new film built the same way, with a new story and new characters, about " : "");
+  toast(added.length === 1 ? "Added. Say what to do with it" : `Added ${plural(added.length, "file")}. Say what to do with them`);
 }
 
 // ---- wiring --------------------------------------------------------------------------
@@ -588,6 +612,21 @@ $("#ai-menu").addEventListener("keydown", (e) => {
 $("#chat-open").prepend(icon("chat"));
 $("#ask").prepend(icon("chat"));
 $("#ask").addEventListener("submit", (e) => { e.preventDefault(); attempt(askFromLibrary); });
+
+let dragging = 0; // entering a child comes before leaving its parent
+const holdsFiles = (e) => e.dataTransfer?.types.includes("Files");
+const dropping = (on) => { if (!on) dragging = 0; $("#drop").hidden = !on; };
+addEventListener("dragenter", (e) => { if (holdsFiles(e)) { dragging++; dropping(true); } });
+addEventListener("dragleave", (e) => { if (holdsFiles(e) && --dragging <= 0) dropping(false); });
+addEventListener("dragover", (e) => { if (holdsFiles(e)) e.preventDefault(); });
+addEventListener("drop", (e) => {
+  if (!holdsFiles(e)) return;
+  e.preventDefault();
+  dropping(false);
+  attempt(() => addFiles([...e.dataTransfer.files]));
+});
+for (const b of document.querySelectorAll(".add-file")) b.addEventListener("click", () => $("#pick-file").click());
+$("#pick-file").addEventListener("change", (e) => { const files = [...e.target.files]; e.target.value = ""; attempt(() => addFiles(files)); });
 
 $("#chat-foot").addEventListener("click", () => { if (chat.settings?.ready) showSetup(true); });
 $("#chat-delete").append(icon("trash"));

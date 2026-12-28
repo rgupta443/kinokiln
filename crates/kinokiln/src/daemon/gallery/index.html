@@ -110,6 +110,7 @@
         <form id="chat-form" class="chat-form">
           <div id="chat-attached" class="chat-assets" hidden></div>
           <textarea id="chat-text" rows="1" placeholder="What would you like to make?" aria-label="Message"></textarea>
+          <button class="icon add-file" type="button" title="Add a video, picture or sound. You can also drop it on the page" aria-label="Add a file"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
           <button id="chat-send" class="primary">Send</button>
           <button id="chat-stop" type="button" hidden>Stop</button>
         </form>
@@ -121,6 +122,7 @@
   <!-- The way into the chat, always in sight; hidden while the chat or a selection is open. -->
   <form class="ask" id="ask" aria-label="Ask for something new">
     <input id="ask-text" placeholder="What would you like to make?" aria-label="What would you like to make?" autocomplete="off">
+    <button class="icon add-file" type="button" title="Add a video, picture or sound. You can also drop it on the page" aria-label="Add a file"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
     <button class="ai-pick" type="button"></button>
     <button class="primary">Ask</button>
   </form>
@@ -141,6 +143,9 @@
     <span class="sep"></span>
     <button class="icon" id="sel-clear" aria-label="Clear the selection">✕</button>
   </div>
+
+  <input type="file" id="pick-file" multiple accept="video/*,image/*,audio/*" hidden>
+  <div class="drop" id="drop" hidden><p><b>Drop it here</b>A reel to learn from, or a picture, clip or sound to use</p></div>
 
   <div class="toast" id="toast" hidden role="status"></div>
 
