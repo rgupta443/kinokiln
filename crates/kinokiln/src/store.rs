@@ -608,6 +608,21 @@ impl Store {
             .optional()?)
     }
 
+    /// The video fetched from a link, if it is still here.
+    pub fn find_asset_by_link(&self, link: &str) -> anyhow::Result<Option<Asset>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                &format!(
+                    "SELECT {ASSET_COLS} FROM assets WHERE json_extract(meta, '$.link') = ?1 \
+                     AND deleted_at IS NULL LIMIT 1"
+                ),
+                [link],
+                asset_from_row,
+            )
+            .optional()?)
+    }
+
     pub fn find_asset_by_sha(&self, sha256: &str) -> anyhow::Result<Option<Asset>> {
         let conn = self.conn.lock().unwrap();
         Ok(conn
@@ -909,6 +924,25 @@ impl Store {
                AND NOT EXISTS (SELECT 1 FROM jobs WHERE json_extract(request, '$.project') = ?1)",
             params![project, render, session],
         )?)
+    }
+
+    /// What was made for a project since a moment, and what is on its way: (job kind,
+    /// finished assets, jobs waiting or running).
+    pub fn project_work(&self, id: &str, since: f64) -> anyhow::Result<Vec<(String, u32, u32)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT kind, SUM(made), SUM(live) FROM (
+               SELECT j.kind AS kind, 1 AS made, 0 AS live FROM assets a JOIN jobs j ON j.id = a.job_id
+                 WHERE COALESCE(a.project, a.piece_of) = ?1 AND a.created_at >= ?2
+               UNION ALL
+               SELECT kind, 0, 1 FROM jobs WHERE status IN ('queued', 'loading', 'running')
+                 AND COALESCE(json_extract(request, '$.project'), json_extract(request, '$.params.project')) = ?1)
+             GROUP BY kind",
+        )?;
+        let rows = stmt.query_map(params![id, since], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Removes the project record; its renders stay in the library.

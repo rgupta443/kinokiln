@@ -16,6 +16,7 @@ use super::render;
 use crate::client::{ClientError, DaemonClient};
 use crate::models::{AssetDetail, Job, NewInput, NewJob};
 use crate::paths::Paths;
+use crate::util::truncate;
 
 const INSTRUCTIONS: &str = "\
 Kinokiln is a local generative media studio running on this Mac's GPU (Apple Silicon, MLX): \
@@ -30,6 +31,13 @@ For anything made from several pieces (a film, an ad, a reel), choose a short pr
 first and pass it as `project` on every call, from the first still or voice line to \
 video_assemble: the user follows the draft in the gallery, and the pieces are put away once \
 the film is done. Leave it out for a one-off. \
+Before making such a film, plan it: research, write the script shot by shot, save it with \
+project_update(id=<name>, plan={...}), make a sample picture of each character and of the look, \
+show the person the plan and wait for their yes. Then record it with approve=true and make \
+everything through to the finished film without asking again. They may also approve or edit the \
+plan in the gallery: read it again with projects_list(id=...) before you start. When \
+the person gives a reel or video to learn from, start with video_study. Single \
+pictures, clips and sounds, and editing what already exists, need no plan. \
 Generation runs as queued jobs in a local daemon, one at a time. \
 Generate tools wait up to `wait_s` seconds (default 50) and return the finished assets with \
 small previews; if a job is still running they return its job id, and jobs_wait continues \
@@ -137,6 +145,15 @@ pub struct VideoAssembleArgs {
     /// titled "<title> v<n>").
     pub title: Option<String>,
     /// Seconds to wait for the render (default 50, max 600).
+    pub wait_s: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct VideoStudyArgs {
+    /// A link to the video's page, an asset id, or the absolute path of a video file. Call
+    /// again with the same one to go on waiting or to see the result again.
+    pub video: String,
+    /// Seconds to wait (default 50); 0 returns at once with the job's id.
     pub wait_s: Option<u64>,
 }
 
@@ -457,6 +474,16 @@ pub struct ProjectUpdateArgs {
     pub revert_to: Option<u32>,
     /// true deletes the project (its renders stay in the library).
     pub delete: Option<bool>,
+    /// The film's plan, whole: written after the research and before anything is made, for the
+    /// person to approve. A new project name starts the project. Changing what it says later
+    /// (not its sample pictures) asks for approval again.
+    pub plan: Option<crate::plan::Plan>,
+    /// Changes to the saved plan as JSON Patch operations, e.g.
+    /// [{"op":"replace","path":"/shots/2/says","value":"Not today."}].
+    pub plan_patch: Option<Vec<serde_json::Map<String, Value>>>,
+    /// true: the person has read this plan and said yes to it. Only ever after their own words
+    /// ("approve", "go ahead"), never on your own judgement.
+    pub approve: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1101,6 +1128,65 @@ impl KinokilnMcp {
     }
 
     #[tool(
+        description = "Study an existing reel or video, to plan a new film with its structure: \
+        every shot with its length, how much moves and the words said over it, the pace, and \
+        frames of each shot to look at. Takes a link (Instagram, TikTok, YouTube and others; \
+        not private posts) or a video file. Borrow how it is built, never its story, people, \
+        words or music."
+    )]
+    async fn video_study(
+        &self,
+        Parameters(a): Parameters<VideoStudyArgs>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> ToolResult {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(wait_of(a.wait_s));
+        loop {
+            // Asking again says how far it is: first the cuts, then the words.
+            let v = try_tool!(
+                self.call("POST", "/api/study", Some(&json!({ "video": a.video })))
+                    .await
+            );
+            let Some(jobs) = v["jobs"].as_array() else {
+                let mut content = vec![rmcp::model::ContentBlock::text(render::pretty(&v))];
+                let sheets = tokio::task::spawn_blocking(move || crate::daemon::study::sheets(&v))
+                    .await
+                    .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+                for (note, jpeg) in sheets.unwrap_or_else(|e| {
+                    tracing::warn!("frames of a studied video: {e:#}");
+                    vec![]
+                }) {
+                    content.push(rmcp::model::ContentBlock::text(note));
+                    content.push(rmcp::model::ContentBlock::image(
+                        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, jpeg),
+                        "image/jpeg",
+                    ));
+                }
+                return Ok(CallToolResult::success(content));
+            };
+            let ids: Vec<String> = jobs
+                .iter()
+                .filter_map(|j| j.as_str().map(str::to_string))
+                .collect();
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let waited = self
+                .wait_jobs(&ids, left.as_secs(), &meta, &peer, false)
+                .await?;
+            let ended = match self.fetch_jobs(&ids).await {
+                Ok(j) => j.iter().all(|j| {
+                    // Without the words the rest is still worth having.
+                    j.status == crate::models::JobStatus::Succeeded
+                        || j.status.is_terminal() && j.kind == "audio.transcribe"
+                }),
+                Err(r) => return Ok(r),
+            };
+            if !ended {
+                return Ok(waited);
+            }
+        }
+    }
+
+    #[tool(
         description = "Make the person in an existing video say new audio (dubbing, a new \
         line, a translation): the mouth and jaw are repainted in every frame to match the \
         speech, and the audio becomes the clip's sound; everything else stays. The result is \
@@ -1346,8 +1432,8 @@ impl KinokilnMcp {
     }
 
     #[tool(
-        description = "Saved video edits (drafts made with video_assemble(project=...)): \
-        name, versions and the latest render. Pass an id for one in full: its saved timeline \
+        description = "Projects (films in the making): name, versions, the latest render and \
+        whether the plan is approved. Pass an id for one in full: its plan, its saved timeline \
         (to write a patch against) and every version with its render."
     )]
     async fn projects_list(&self, Parameters(a): Parameters<ProjectsListArgs>) -> ToolResult {
@@ -1392,9 +1478,11 @@ impl KinokilnMcp {
     }
 
     #[tool(
-        description = "Rename a project (draft), set its notes or render title, put an \
-        earlier version's timeline back (revert_to), or delete it. Renders stay in the \
-        library."
+        description = "Save a film's plan for the person to approve (`plan`, `plan_patch`), \
+        record that they approved it (`approve`), or rename a project (draft), set its notes or \
+        render title, put an earlier version's timeline back (revert_to), or delete it. Renders \
+        stay in the library. Until its plan is approved, only a few sample pictures can be made \
+        for a project."
     )]
     async fn project_update(&self, Parameters(a): Parameters<ProjectUpdateArgs>) -> ToolResult {
         let body = json!({
@@ -1402,6 +1490,9 @@ impl KinokilnMcp {
             "notes": a.notes,
             "title": a.title,
             "revert_to": a.revert_to,
+            "plan": a.plan,
+            "plan_patch": a.plan_patch,
+            "approve": a.approve,
             "delete": a.delete.unwrap_or(false),
         });
         let v = try_tool!(
@@ -1584,14 +1675,6 @@ fn frames_sheet(
             ts.join(", ")
         ),
     ))
-}
-
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let t: String = s.chars().take(max).collect();
-    format!("{t}…")
 }
 
 fn urlencode(s: &str) -> String {

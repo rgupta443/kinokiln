@@ -63,6 +63,7 @@ const el = (tag, attrs = {}, ...children) => {
 };
 
 const ICONS = {
+  study: '<circle cx="7" cy="7" r="4.5"/><path d="m10.4 10.4 3.4 3.4M5.8 5.2v3.6L8.9 7z"/>',
   chat: '<path d="M3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5H8l-3.2 2.6V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3z"/>',
   film: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 3v10M11 3v10M2 6.3h3M2 9.7h3M11 6.3h3M11 9.7h3"/>',
   grid: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/>',
@@ -117,7 +118,7 @@ const dayLabel = (ts) => {
 
 // What a job without a prompt is doing, in words.
 const JOB_NAMES = {
-  "audio.transcribe": "Transcribe audio", "video.lipsync": "Lip-sync a video", "video.motion": "Render motion graphics", "image.transform": "Transform an image",
+  "audio.transcribe": "Transcribe audio", "video.lipsync": "Lip-sync a video", "video.motion": "Render motion graphics", "video.study": "Study a video", "image.transform": "Transform an image",
   upscale: "Upscale an image", remove_background: "Remove a background", crop: "Crop an image", resize: "Resize an image",
 };
 const jobName = (j) => (j.kind === "engine.pull" ? `Install ${j.engine || "an engine"}` : JOB_NAMES[j.params?.op] || JOB_NAMES[j.kind] || j.kind);
@@ -164,6 +165,7 @@ function arrive() {
   window.scrollTo(0, 0);
   loadAssets();
   loadFilm();
+  loadPlan().catch((e) => toast(e.message));
 }
 window.addEventListener("popstate", () => {
   Object.assign(state, readAddress());
@@ -197,6 +199,7 @@ const thumb = (id, blank) => id
 
 function renderNav() {
   const c = state.counts || {};
+  renderWaiting();
   const view = (v) => navItem({
     label: v.label, lead: icon(v.icon), count: v.count(c),
     on: !state.tag && state.view === v.id, onclick: () => go({ view: v.id, tag: "" }),
@@ -204,7 +207,7 @@ function renderNav() {
   $("#nav").replaceChildren(...[
     navSection("library", null, VIEWS.map(view)),
     navSection("projects", "Projects", state.projects.map((p) => navItem({
-      label: p.title || p.name, lead: thumb(p.latest?.asset_id, "▶"), count: p.done ? p.versions : "draft",
+      label: p.title || p.name, lead: thumb(p.latest?.asset_id, "▶"), count: planBadge(p) || (p.done ? p.versions : "draft"),
       title: p.notes || `${p.name}: ${p.done ? plural(p.versions, "version") : "draft"}`,
       on: state.tag === p.tag, onclick: () => go({ tag: p.tag }),
     }))),
@@ -233,8 +236,8 @@ function renderHead() {
     note = ch.description || "";
   } else if (pr) {
     title = pr.title || pr.name;
-    sub = pr.done ? `Project · ${plural(pr.versions, "version")}${pr.changed_since_render ? " · edited since the last render" : ""}` : "Draft · no film yet";
-    note = pr.notes || (pr.done ? "" : "Everything made for it appears here. When the film is done, Hide ingredients puts the pieces away.");
+    sub = pr.done ? `Project · ${plural(pr.versions, "version")}${pr.changed_since_render ? " · edited since the last render" : ""}` : planOf(pr) ? "Plan · no film yet" : "Draft · no film yet";
+    note = pr.notes || (pr.done || ["waiting", "changes"].includes(planOf(pr)) ? "" : "Everything made for it appears here. When the film is done, Hide ingredients puts the pieces away.");
   } else if (state.tag) {
     title = state.tag;
     sub = "Tag";
@@ -293,6 +296,8 @@ async function loadProjects() {
   if (showingPieces() !== before) loadAssets();
   else if (onlyFilms() && names !== state.projects.map((p) => p.title || p.name).join()) renderGrid();
   loadFilm();
+  planSoon();
+  showNewPlan();
 }
 
 async function loadCharacters() {
@@ -491,7 +496,7 @@ function renderGrid() {
 // What to say when there is nothing to show; it changes with the jobs, too.
 function renderEmpty() {
   const empty = $("#empty");
-  empty.hidden = state.assets.length > 0 || filmAlone();
+  empty.hidden = state.assets.length > 0 || filmAlone() || Boolean(planOf(project()) && !state.query);
   const bare = !state.query && !state.tag && state.view !== "trash" && state.counts && !state.counts.all;
   $("#starters").hidden = !(onlyFilms() || bare);
   if (!empty.hidden) {
@@ -936,13 +941,16 @@ function connectEvents() {
       state.jobs.set(ev.job.id, ev.job);
       renderJobs();
       chatJobChanged(ev.job.id);
-      const draft = ev.job.request?.project;
+      const draft = ev.job.request?.project || ev.job.params?.project;
+      if (draft && draft === plan.project) planSoon();
       if (draft && !state.projects.some((p) => p.id === draft)) loadProjects().catch(() => {}); // a new one
     } else if (ev.type === "asset") {
       applyAsset(ev.asset, true);
       countsSoon();
       if (ev.asset.character_id) loadCharacters().catch(() => {}); // image counts
       if (ev.asset.project) loadProjects().catch(() => {}); // a new version
+    } else if (ev.type === "project") {
+      loadProjects().catch(() => {}); // its plan or name
     } else if (ev.type === "purged") {
       forget(ev.ids);
     }

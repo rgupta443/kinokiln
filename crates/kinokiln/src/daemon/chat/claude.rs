@@ -1,12 +1,12 @@
 //! Claude, through Anthropic's SDK.
 
 use anthropic::types::beta::messages::{
-    BetaContentBlock, BetaMessageParam, BetaStopReason, MessageCreateParams,
+    BetaContentBlock, BetaMessageParam, BetaMessageStreamEvent, BetaStopReason, MessageCreateParams,
 };
 use anthropic::{ApiErrorKind, CallError, Client, ClientBuilder, StreamError};
 use serde_json::{Value, json};
 
-use super::llm::{Call, Output, Reply, Request, Stop, Usage};
+use super::llm::{Call, Output, Piece, Reply, Request, Stop, Usage, sources};
 use super::settings::Active;
 use super::spending;
 
@@ -25,7 +25,7 @@ fn client(to: &Active) -> Result<Client, String> {
 }
 
 fn body(req: &Request) -> Value {
-    let tools: Vec<Value> = req
+    let mut tools: Vec<Value> = req
         .tools
         .iter()
         .map(|t| {
@@ -35,6 +35,14 @@ fn body(req: &Request) -> Value {
             })
         })
         .collect();
+    if req.to.web {
+        // The plain versions: they work with every model and keep no code container.
+        tools.push(json!({ "type": "web_search_20250305", "name": "web_search", "max_uses": 8 }));
+        tools.push(
+            json!({ "type": "web_fetch_20250910", "name": "web_fetch", "max_uses": 8,
+            "max_content_tokens": 12000 }),
+        );
+    }
     let mut body = json!({
         "model": req.to.model,
         "max_tokens": 64000,
@@ -58,10 +66,7 @@ fn has_fallback(model: &str) -> bool {
     !model.contains("haiku")
 }
 
-pub async fn send(
-    req: Request<'_>,
-    on_text: &mut (dyn FnMut(&str) + Send),
-) -> Result<Reply, String> {
+pub async fn send(req: Request<'_>, on: &mut (dyn FnMut(Piece) + Send)) -> Result<Reply, String> {
     let mut params: MessageCreateParams =
         serde_json::from_value(body(&req)).map_err(|e| format!("building the request: {e}"))?;
     if has_fallback(&req.to.model) {
@@ -77,13 +82,24 @@ pub async fn send(
         .map_err(call_error)?;
     while let Some(event) = stream.try_next().await.map_err(stream_error)? {
         if let Some(text) = event.text_delta() {
-            on_text(text);
+            on(Piece::Text(text));
+        }
+        if let BetaMessageStreamEvent::ContentBlockStart(b) = event
+            && b.content_block.kind() == "server_tool_use"
+        {
+            on(Piece::Web);
         }
     }
     let mut message = stream.final_message().await.map_err(stream_error)?;
+    if let Some(line) = sources(cited(
+        &serde_json::to_value(&message.content).unwrap_or_default(),
+    )) {
+        on(Piece::Text(&line));
+    }
 
     let stop = match &message.stop_reason {
-        Some(BetaStopReason::ToolUse) => Stop::Tools,
+        // A pause in a long search: it goes on when the reply so far is sent back.
+        Some(BetaStopReason::ToolUse | BetaStopReason::PauseTurn) => Stop::Tools,
         Some(BetaStopReason::EndTurn | BetaStopReason::StopSequence) => Stop::Done,
         Some(BetaStopReason::MaxTokens) => {
             Stop::Early("The reply was too long and was cut off. Ask it to go on.".into())
@@ -123,6 +139,10 @@ pub async fn send(
         cached,
         cache_write,
         output: count(u.output_tokens),
+        searches: u
+            .server_tool_use
+            .as_ref()
+            .map_or(0, |s| count(s.web_search_requests)),
         ..Default::default()
     };
     // The model that answered, which is another one after a fallback.
@@ -143,12 +163,29 @@ pub async fn send(
     })
 }
 
+/// (address, title) of what the text blocks cite.
+fn cited(content: &Value) -> Vec<(String, String)> {
+    let blocks = content.as_array().into_iter().flatten();
+    blocks
+        .flat_map(|b| b["citations"].as_array().into_iter().flatten())
+        .filter_map(|c| {
+            Some((
+                c["url"].as_str()?.into(),
+                c["title"].as_str().unwrap_or("").into(),
+            ))
+        })
+        .collect()
+}
+
 fn count(n: impl Into<Option<i64>>) -> u64 {
     n.into().unwrap_or(0).max(0) as u64
 }
 
 /// Every result of a reply goes back in one message.
 pub fn results(results: &[(Call, Output)]) -> Vec<Value> {
+    if results.is_empty() {
+        return vec![];
+    }
     let blocks: Vec<Value> = results
         .iter()
         .map(|(call, out)| {

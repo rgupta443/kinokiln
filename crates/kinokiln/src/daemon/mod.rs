@@ -10,6 +10,7 @@ mod motion;
 pub mod projects;
 pub mod protocol;
 mod runner;
+pub mod study;
 pub mod submit;
 mod trash;
 
@@ -81,6 +82,10 @@ impl Shared {
         let _ = self.events.send(Event::Asset {
             asset: Box::new(asset.clone()),
         });
+    }
+
+    pub fn emit_project(&self, id: &str) {
+        let _ = self.events.send(Event::Project { id: id.into() });
     }
 
     pub fn gallery_url(&self) -> String {

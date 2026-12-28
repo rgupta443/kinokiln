@@ -1735,6 +1735,73 @@ const MOTION_SCENE: &str = r##"<!doctype html>
   });
 </script></body></html>"##;
 
+/// The example film that uses every ready-made block draws in each frame shape without a
+/// script error or a missing file, and a block's mistakes are reported in words.
+#[tokio::test(flavor = "multi_thread")]
+async fn ready_made_blocks() {
+    if kinokiln::motion::chrome::find(None).is_none() {
+        eprintln!("skipped: no Chrome, Chromium, Edge or Brave to render with");
+        return;
+    }
+    let e = env().await;
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.claude/skills/kinokiln-motion/example/blocks.html");
+    let page = std::fs::read_to_string(&example).unwrap();
+    let still = |scene: std::path::PathBuf, w: u32, h: u32, at: Value| {
+        let client = &e.client;
+        async move {
+            client
+                .post_value(
+                    "/api/motion/stills",
+                    &json!({ "scene": scene, "times_s": at, "width": w, "height": h }),
+                )
+                .await
+        }
+    };
+    let every = json!([2.5, 4.0, 6.5, 10.0, 13.0, 16.0, 19.8, 22.5, 29.5]);
+    for (w, h) in [(1280, 720), (720, 1280), (720, 720)] {
+        let v = still(example.clone(), w, h, every.clone()).await.unwrap();
+        assert_eq!(v["duration_s"], 30.0, "{w}x{h}: {}", v["warnings"]);
+        assert_eq!(v["warnings"], json!([]), "{w}x{h}");
+    }
+    // A look of one's own, and one block that differs from the film's.
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own.html");
+    let changed = page
+        .replace(
+            "B.theme(q.get",
+            "B.theme({ bg: \"#fff0f5\", font: \"Futura\" }, q.get",
+        )
+        .replace(
+            "value: 68",
+            "value: 68, look: { accent: \"#7c3aed\", round: 0 }",
+        );
+    std::fs::write(&own, changed).unwrap();
+    let v = still(own, 640, 360, every).await.unwrap();
+    assert_eq!(v["warnings"], json!([]));
+    for (from, to, want) in [
+        (
+            "value: 68",
+            "value: 68, look: { colour: 1 }",
+            "no \"colour\"",
+        ),
+        ("value: 68", "value: 168", "0 to 100"),
+        ("value: 3.1", "value: -3.1", "0 or more"),
+        ("|| \"ink\"", "|| \"inky\"", "there are ink, paper"),
+        (
+            "content: \"#app\"",
+            "content: \"#nope\"",
+            "nothing matches #nope",
+        ),
+    ] {
+        assert!(page.contains(from), "{from}");
+        let scene = dir.path().join("scene.html");
+        std::fs::write(&scene, page.replace(from, to)).unwrap();
+        let err = still(scene, 640, 360, json!([1.0])).await.unwrap_err();
+        assert!(format!("{err:#}").contains(want), "{from}: {err:#}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn motion_end_to_end() {
     if kinokiln::motion::chrome::find(None).is_none() {
@@ -2215,6 +2282,154 @@ async fn a_project_collects_its_pieces_and_puts_them_away() {
             .len(),
         2
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_film_waits_for_its_plan_to_be_approved() {
+    let e = env().await;
+    let update = async |body: Value| {
+        let r = e.client.patch_value("/api/projects/the-ring", &body).await;
+        r.map(|v| v["project"]["plan"].clone())
+            .map_err(|e| format!("{e:#}"))
+    };
+    let picture = json!({ "kind": "image.generate", "engine": "fake", "project": "the-ring",
+        "wait_s": 30, "params": { "prompt": "x", "width": 320, "height": 192, "steps": 1 } });
+    let clip = json!({ "kind": "video.generate", "engine": "fake-video", "project": "the-ring",
+        "params": { "prompt": "x", "width": 320, "height": 192, "duration_s": 1 } });
+    let film = json!({ "kind": "video.assemble", "params": { "project": "the-ring",
+        "timeline": { "clips": [{ "color": "#101010", "duration_s": 1 }] } } });
+    let post = async |body: &Value| {
+        let r = e.client.post_value("/api/jobs", body).await;
+        r.map(|_| ()).map_err(|e| format!("{e:#}"))
+    };
+
+    let shots = json!([{ "seconds": 3, "picture": "A ring on a table", "says": "It was hers." }]);
+    let plan = json!({ "idea": "A ring comes back.", "shots": shots });
+    let both = update(json!({ "plan": plan, "approve": true })).await;
+    assert!(both.unwrap_err().contains("show it to the person"));
+    let saved = update(json!({ "plan": plan })).await.unwrap();
+    assert_eq!(saved["status"], "waiting");
+    assert_eq!(saved["seconds"], 3.0);
+
+    // Only samples, and only a few.
+    for body in [&clip, &film] {
+        let no = post(body).await.unwrap_err();
+        assert!(no.contains("waiting for the person's approval"), "{no}");
+    }
+    let one_off = json!({ "kind": "video.generate", "engine": "fake-video",
+        "params": { "prompt": "x", "width": 320, "height": 192, "duration_s": 1 } });
+    post(&one_off).await.unwrap();
+    for _ in 0..8 {
+        post(&picture).await.unwrap();
+    }
+    assert!(post(&picture).await.unwrap_err().contains("8 sample"));
+
+    // Changes asked for, made, and approved as they were read.
+    let asked = update(json!({ "ask": "Say it softer" })).await.unwrap();
+    assert_eq!(
+        (&asked["status"], &asked["asked"]),
+        (&json!("changes"), &json!("Say it softer"))
+    );
+    assert!(post(&clip).await.unwrap_err().contains("Say it softer"));
+    let says = |v: &str| {
+        json!({ "plan_patch":
+        [{ "op": "replace", "path": "/shots/0/says", "value": v }] })
+    };
+    let next = update(says("Once, it was hers.")).await.unwrap();
+    assert_eq!(next["status"], "waiting");
+    let old = json!({ "approve": true, "seen": saved["written_at"] });
+    assert!(update(old).await.unwrap_err().contains("just changed"));
+    let yes = json!({ "approve": true, "seen": next["written_at"] });
+    let approved = update(yes).await.unwrap();
+    assert_eq!(approved["status"], "approved");
+    assert_eq!(
+        approved["progress"][0]["made"], 0,
+        "samples are not progress"
+    );
+    post(&clip).await.unwrap();
+    post(&film).await.unwrap();
+
+    // An estimate is a detail; new words need a new yes.
+    let detail = json!({ "plan_patch": [{ "op": "add", "path": "/minutes", "value": 5 }] });
+    assert_eq!(update(detail).await.unwrap()["status"], "approved");
+    let bad = update(json!({ "plan_patch": [{ "op": "remove", "path": "/shots/0" }] })).await;
+    assert!(bad.unwrap_err().contains("needs its shots"));
+    assert_eq!(update(says("Hers.")).await.unwrap()["status"], "waiting");
+    assert!(post(&film).await.is_err());
+    e.daemon.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_is_studied_shot_by_shot() {
+    let e = env().await;
+    let (server_io, client_io) = tokio::io::duplex(1 << 22);
+    let server = KinokilnMcp::new(e.paths.clone(), false);
+    tokio::spawn(async move {
+        let running = server.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let client = ().serve(client_io).await.unwrap();
+    let study = async |video: &str| {
+        let a = args(json!({ "video": video, "wait_s": 60 }));
+        let call = CallToolRequestParams::new("video_study").with_arguments(a);
+        client.call_tool(call).await.unwrap()
+    };
+    // A card, something moving, a card: cuts at 1 s and 2.5 s.
+    let clip = e.paths.tmp().join("reel.mp4");
+    std::fs::create_dir_all(e.paths.tmp()).unwrap();
+    let graph = "color=red:s=180x320:r=30:d=1[a];testsrc2=s=180x320:r=30:d=1.5[b];\
+                 color=blue:s=180x320:r=30:d=1[c];[a][b][c]concat=n=3:v=1:a=0,format=yuv420p";
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", graph])
+        .args(["-f", "lavfi", "-i", "sine=d=3.5", "-shortest"])
+        .arg(&clip)
+        .status();
+    assert!(made.unwrap().success());
+
+    // Dropped on the page first, as its bytes; the same file is not kept twice.
+    let bytes = std::fs::read(&clip).unwrap();
+    let info: Value =
+        serde_json::from_slice(&std::fs::read(e.paths.daemon_json()).unwrap()).unwrap();
+    let base = format!("http://127.0.0.1:{}", info["port"]);
+    let up = reqwest::Client::new()
+        .post(format!("{base}/api/assets/upload?name=../My%20reel.mp4"))
+        .header("origin", &base)
+        .body(bytes)
+        .send()
+        .await
+        .unwrap();
+    let up: Value = up.json().await.unwrap();
+    assert_eq!(up["asset"]["title"], "My reel", "{up}");
+    let id = up["asset"]["id"].as_str().unwrap();
+
+    let r = study(clip.to_str().unwrap()).await;
+    let v = text_of(&r);
+    assert_eq!(v["asset_id"], id, "{v}");
+    let shots = v["shots"].as_array().unwrap();
+    assert_eq!(shots.len(), 3, "{v}");
+    let near = |x: &Value, y: f64| (x.as_f64().unwrap() - y).abs() < 0.05;
+    assert!(
+        near(&shots[1]["at_s"], 1.0) && near(&shots[2]["at_s"], 2.5),
+        "{v}"
+    );
+    assert_eq!(shots[0]["movement"], "still");
+    assert_ne!(shots[1]["movement"], "still");
+    assert_eq!(v["pace"]["cuts_in_first_3_s"], 2);
+    let pictures = r.content.iter().filter(|c| c.as_image().is_some()).count();
+    assert_eq!(pictures, 1, "one sheet of nine frames");
+    // Asked again, it is known.
+    let jobs = e.client.get_value("/api/jobs").await.unwrap()["jobs"].clone();
+    assert_eq!(text_of(&study(id).await), v);
+    let after = e.client.get_value("/api/jobs").await.unwrap()["jobs"].clone();
+    assert_eq!(
+        jobs.as_array().unwrap().len(),
+        after.as_array().unwrap().len()
+    );
+
+    for no in ["http://localhost/x", "file:///etc/hosts"] {
+        assert_eq!(study(no).await.is_error, Some(true), "{no}");
+    }
+    e.daemon.stop().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
