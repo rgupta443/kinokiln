@@ -3,7 +3,7 @@
 "use strict";
 
 const chat = {
-  settings: null, setup: false, models: null,
+  settings: null, setup: false, models: null, spending: null,
   id: sessionStorage.getItem("kinokiln.chat") || "",
   items: [], partial: "", running: false, usage: null, title: "",
   attached: [], es: null, sending: false,
@@ -11,11 +11,11 @@ const chat = {
 
 const SERVICES = {
   claude: {
-    label: "Claude", keys: "https://platform.claude.com/settings/keys", placeholder: "sk-ant-…",
+    label: "Claude", company: "Anthropic", billing: "https://platform.claude.com/spending/billing", keys: "https://platform.claude.com/settings/keys", placeholder: "sk-ant-…",
     about: "Uses your own Anthropic API key. Anthropic bills you for what the chat reads and writes; making pictures, clips and sound on this Mac is free.",
   },
   openai: {
-    label: "OpenAI", keys: "https://platform.openai.com/api-keys", placeholder: "sk-…",
+    label: "OpenAI", company: "OpenAI", billing: "https://platform.openai.com/settings/organization/billing/overview", keys: "https://platform.openai.com/api-keys", placeholder: "sk-…",
     about: "Uses your own OpenAI API key. OpenAI bills you for what the chat reads and writes; making pictures, clips and sound on this Mac is free.",
   },
   other: {
@@ -122,6 +122,15 @@ function itemNode(item) {
   return el("p", { class: "chat-notice" }, item.text);
 }
 
+// Less than a cent is worth showing as more than nothing.
+const usd = (n) => n > 0 && n < 0.01 ? "under $0.01" : `$${n.toFixed(2)}`;
+const usdLeft = (sp) => typeof sp?.service?.left === "number" ? sp.service.left : sp?.credit ? sp.credit.left : null;
+
+async function refreshSpending() {
+  chat.spending = chat.settings?.ready ? await api("/api/chat/spending").catch(() => null) : null;
+  renderChatState();
+}
+
 const nearEnd = () => { const b = $("#chat-log"); return b.scrollHeight - b.scrollTop - b.clientHeight < 90; };
 let following = true;
 const followChat = () => { if (following) { const b = $("#chat-log"); b.scrollTop = b.scrollHeight; } };
@@ -155,7 +164,13 @@ function renderChatState() {
   const a = chat.settings?.accounts?.[chat.settings.provider];
   const u = chat.usage;
   const k = (n) => n < 1000 ? String(n) : n < 1e6 ? `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)}k` : `${(n / 1e6).toFixed(1)}M`;
-  $("#chat-foot").textContent = [a?.model, u?.input ? `${k(u.input)} tokens read${u.cached ? ` (${k(u.cached)} from cache)` : ""}, ${k(u.output)} written` : ""].filter(Boolean).join(" · ");
+  const tokens = u?.input ? `${k(u.input)} tokens read${u.cached ? ` (${k(u.cached)} from cache)` : ""}, ${k(u.output)} written` : "";
+  const left = usdLeft(chat.spending);
+  const exact = typeof chat.spending?.service?.left === "number";
+  $("#chat-foot").replaceChildren(
+    [a?.model, u?.cost ? `this chat ${u.cost < 0.01 ? "" : "about "}${usd(u.cost)}` : tokens].filter(Boolean).join(" · "),
+    left !== null ? el("span", { class: left < 1 ? "low" : "" }, ` · ${exact || left < 0.01 ? "" : "about "}${usd(left)} left`) : "");
+  $("#chat-foot").title = [tokens, "Show spending and credit"].filter(Boolean).join(". ");
 }
 
 function renderAttached() {
@@ -190,12 +205,16 @@ function followEvents() {
     } else if (ev.type === "delta") {
       chat.partial += ev.text;
       renderPartial();
+    } else if (ev.type === "usage") {
+      chat.usage = ev.usage;
+      renderChatState();
     } else if (ev.type === "status") {
       chat.running = ev.running;
       if (!ev.running) chat.partial = "";
       if (ev.usage) chat.usage = ev.usage;
       renderPartial();
       renderChatState();
+      if (!ev.running) refreshSpending();
     }
   };
 }
@@ -326,8 +345,52 @@ function renderSetup(service, error = "") {
       }) }, "Remove key") : "",
       chat.settings.ready ? el("button", { type: "button", onclick: () => showSetup(false) }, active ? "Back to the chat" : "Cancel") : "",
       save));
-  $("#chat-setup").replaceChildren(form);
+  const money = active ? el("section", { class: "setup spending" }) : "";
+  $("#chat-setup").replaceChildren(...[form, money].filter(Boolean));
   renderChatState();
+  if (active) refreshSpending().then(() => renderSpending(money, service));
+}
+
+function renderSpending(box, service) {
+  const sp = chat.spending;
+  const { company, billing } = SERVICES[service];
+  const row = (label, value) => el("div", { class: "sys-row" }, el("span", {}, label), el("b", {}, value));
+  if (sp?.service) {
+    const mine = sp.service.of === "key";
+    box.replaceChildren(el("h3", {}, "Spending and credit"),
+      row(mine ? "Used with this key" : "Used", usd(sp.service.used || 0)),
+      row(mine ? "Left on this key" : "Left", sp.service.left === null ? "No limit set" : usd(sp.service.left)),
+      el("p", { class: "muted" }, "OpenRouter's own figures. ", el("a", { href: "https://openrouter.ai/settings/credits", target: "_blank", rel: "noopener noreferrer" }, "Add credit")));
+    return;
+  }
+  // A local model costs nothing, and another service's prices are not known.
+  if (!sp || !company) { box.remove(); return; }
+  const c = sp.credit;
+  const amount = el("input", { id: "setup-credit", inputmode: "decimal", placeholder: "100", autocomplete: "off" });
+  const problem = el("p", { class: "err", role: "alert" });
+  const set = async (value) => {
+    try {
+      chat.spending = await api("/api/chat/spending", { method: "POST", body: JSON.stringify({ provider: service, amount: value }) });
+      renderSpending(box, service);
+      renderChatState();
+    } catch (e) { problem.textContent = e.message; }
+  };
+  box.replaceChildren(
+    el("h3", {}, "Spending and credit"),
+    row("Used by this chat this month", usd(sp.spent_this_month)),
+    row("Used by this chat in all", usd(sp.spent)),
+    c ? row(`Left of ${usd(c.amount)} entered on ${new Date(c.set_at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long" })}`, usd(c.left)) : "",
+    el("form", { onsubmit: (e) => {
+      e.preventDefault();
+      const n = Number(amount.value.trim().replace(/^\$/, "").replaceAll(",", ""));
+      if (!amount.value.trim() || !Number.isFinite(n)) { problem.textContent = "Enter an amount in US dollars, such as 100"; return; }
+      set(n);
+    } },
+      el("label", {}, c ? "Credit on your account now, if it has changed (US$)" : "Credit on your account now (US$)",
+        el("div", { class: "credit-row" }, amount, el("button", { type: "submit" }, c ? "Update" : "Count down from this"), c ? el("button", { type: "button", onclick: () => set(null) }, "Clear") : ""))),
+    problem,
+    el("p", { class: "muted" }, `These are estimates from ${company}'s published prices. ${company} does not let apps read your balance, and anything else that uses your account is not counted here${service === "openai" ? ", nor are models whose price Kinokiln does not know" : ""}. `,
+      el("a", { href: billing, target: "_blank", rel: "noopener noreferrer" }, `See the exact balance at ${company}`)));
 }
 
 async function setChat(open) {
@@ -341,6 +404,7 @@ async function setChat(open) {
   chat.settings ??= await api("/api/chat/settings");
   showSetup(!chat.settings.ready);
   if (chat.id && !chat.es) followEvents();
+  if (!chat.setup) refreshSpending();
   if (!chat.setup) $("#chat-text").focus();
 }
 
@@ -352,6 +416,7 @@ async function attachToChat(id) {
 
 // ---- wiring --------------------------------------------------------------------------
 
+$("#chat-foot").addEventListener("click", () => { if (chat.settings?.ready) showSetup(true); });
 $("#chat-delete").append(icon("trash"));
 $("#chat-open").addEventListener("click", () => attempt(() => setChat($("#chat").hidden)));
 $("#chat-close").addEventListener("click", () => attempt(() => setChat(false)));

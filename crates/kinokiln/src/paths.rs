@@ -48,6 +48,10 @@ impl Paths {
     pub fn chat_settings(&self) -> PathBuf {
         self.home.join("chat.json")
     }
+    /// What the chat has spent, and the credit the person entered.
+    pub fn chat_spending(&self) -> PathBuf {
+        self.home.join("chat-spending.json")
+    }
     pub fn chats(&self) -> PathBuf {
         self.home.join("chats")
     }

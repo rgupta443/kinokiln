@@ -62,7 +62,8 @@ interface through the `kinokiln` MCP server.
   - `daemon/chat/` - the studio page's chat, on the person's own API key or a local model:
     the conversations and the agent loop (`mod.rs`), keys and settings (`settings.rs`; a
     key must never reach the page, a log or a saved chat), the providers (`llm.rs`,
-    `claude.rs` with the `anthropic` SDK, `openai.rs`), and its tools (`tools.rs`: the MCP
+    `claude.rs` with the `anthropic` SDK, `openai.rs`), costs (`spending.rs`: a price
+    table to extend when a provider adds a model), and its tools (`tools.rs`: the MCP
     server run in-process, plus `read_guide` for the skills and `write_scene`). A new MCP
     tool shows up there by itself; give it a name in `gallery/chat.js` (`TOOL_NAMES`).
     Saved history is only ever added to: a model's signed reasoning is refused otherwise.

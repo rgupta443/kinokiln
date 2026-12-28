@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::llm::{Call, Output, Reply, Request, Stop, Usage, parse_input};
 use super::settings::{Active, Provider};
+use super::spending;
 
 const TOO_LONG: &str = "The reply was too long and was cut off. Ask it to go on.";
 
@@ -38,7 +39,9 @@ pub async fn responses(
     while let Some(ev) = events.next().await? {
         match ev["type"].as_str().unwrap_or("") {
             "response.output_text.delta" => on_text(ev["delta"].as_str().unwrap_or("")),
-            "response.completed" => return Ok(read_response(&ev["response"], None)),
+            "response.completed" => {
+                return Ok(read_response(&req.to.model, &ev["response"], None));
+            }
             "response.incomplete" => {
                 let r = &ev["response"];
                 let why = match r["incomplete_details"]["reason"].as_str() {
@@ -46,7 +49,7 @@ pub async fn responses(
                     Some(other) => format!("The reply was cut off ({other})."),
                     None => "The reply was cut off.".into(),
                 };
-                return Ok(read_response(r, Some(why)));
+                return Ok(read_response(&req.to.model, r, Some(why)));
             }
             "response.failed" => return Err(message(&ev["response"], "the request failed")),
             "error" => return Err(message(&ev, "the request failed")),
@@ -56,7 +59,7 @@ pub async fn responses(
     Err("The connection was lost in the middle of the reply. Try again.".into())
 }
 
-fn read_response(r: &Value, early: Option<String>) -> Reply {
+fn read_response(model: &str, r: &Value, early: Option<String>) -> Reply {
     let items = r["output"].as_array().cloned().unwrap_or_default();
     let calls: Vec<Call> = items
         .iter()
@@ -73,6 +76,14 @@ fn read_response(r: &Value, early: Option<String>) -> Reply {
         None => Stop::Tools,
     };
     let u = &r["usage"];
+    let details = &u["input_tokens_details"];
+    let usage = Usage {
+        input: u["input_tokens"].as_u64().unwrap_or(0),
+        cached: details["cached_tokens"].as_u64().unwrap_or(0),
+        cache_write: details["cache_write_tokens"].as_u64().unwrap_or(0),
+        output: u["output_tokens"].as_u64().unwrap_or(0),
+        ..Default::default()
+    };
     Reply {
         entries: if matches!(stop, Stop::Early(_)) {
             vec![]
@@ -81,13 +92,7 @@ fn read_response(r: &Value, early: Option<String>) -> Reply {
         },
         calls,
         stop,
-        usage: Usage {
-            input: u["input_tokens"].as_u64().unwrap_or(0),
-            cached: u["input_tokens_details"]["cached_tokens"]
-                .as_u64()
-                .unwrap_or(0),
-            output: u["output_tokens"].as_u64().unwrap_or(0),
-        },
+        usage: usage.priced(spending::cost(model, &usage)),
     }
 }
 
@@ -167,7 +172,10 @@ impl Completion {
                     .as_u64()
                     .unwrap_or(0),
                 output: ev["usage"]["completion_tokens"].as_u64().unwrap_or(0),
-            };
+                ..Default::default()
+            }
+            // OpenRouter says what it charged; most others do not.
+            .priced(ev["usage"]["cost"].as_f64());
         }
         let choice = &ev["choices"][0];
         if let Some(f) = choice["finish_reason"].as_str() {
@@ -278,9 +286,9 @@ pub fn completion_results(results: &[(Call, Output)], vision: bool) -> Vec<Value
 
 // ---- both ---------------------------------------------------------------------------
 
-pub async fn models(to: &Active) -> Result<Vec<Value>, String> {
+pub async fn get(to: &Active, path: &str) -> Result<Value, String> {
     let res = http()
-        .get(format!("{}/models", to.base_url))
+        .get(format!("{}/{path}", to.base_url))
         .headers(auth(to)?)
         .timeout(Duration::from_secs(20))
         .send()
@@ -289,10 +297,13 @@ pub async fn models(to: &Active) -> Result<Vec<Value>, String> {
     if !res.status().is_success() {
         return Err(refused(to, res).await);
     }
-    let v: Value = res
-        .json()
+    res.json()
         .await
-        .map_err(|_| format!("{} did not answer with a list of models.", to.base_url))?;
+        .map_err(|_| format!("{} did not answer as expected.", to.base_url))
+}
+
+pub async fn models(to: &Active) -> Result<Vec<Value>, String> {
+    let v = get(to, "models").await?;
     let mut list = v["data"].as_array().cloned().unwrap_or_default();
     if to.provider == Provider::Openai {
         list.retain(|m| m["id"].as_str().is_some_and(is_chat_model));

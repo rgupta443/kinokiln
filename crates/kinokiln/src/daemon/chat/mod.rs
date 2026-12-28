@@ -4,6 +4,7 @@
 //!
 //! - `settings`: provider, model, keys.
 //! - `llm`: one request to the model; `claude` and `openai` are the providers.
+//! - `spending`: what it costs, and the credit left.
 //! - `tools`: Kinokiln's MCP tools, run in this process.
 //! - here: the conversations and the loop.
 
@@ -11,6 +12,7 @@ mod claude;
 mod llm;
 mod openai;
 mod settings;
+mod spending;
 mod tools;
 
 use std::collections::HashMap;
@@ -31,6 +33,7 @@ use tokio_stream::wrappers::BroadcastStream;
 
 use self::llm::{Call, Output, Stop, Usage};
 use self::settings::{Active, Change, Provider, Settings};
+use self::spending::Spending;
 use self::tools::Tools;
 use super::{ApiError, Shared};
 use crate::paths::Paths;
@@ -47,6 +50,8 @@ const STOPPED: &str = "The person pressed Stop. Anything this call was making wa
 pub struct Chats {
     paths: Paths,
     open: Mutex<HashMap<String, Arc<Chat>>>,
+    /// Held while the spending file is read, changed and written.
+    spending: Mutex<()>,
     /// Started with the first message.
     tools: OnceCell<Tools>,
 }
@@ -227,6 +232,7 @@ impl Chats {
         Self {
             paths: paths.clone(),
             open: Mutex::default(),
+            spending: Mutex::default(),
             tools: OnceCell::new(),
         }
     }
@@ -236,6 +242,17 @@ impl Chats {
         let open = self.open.lock().unwrap();
         open.values()
             .any(|c| c.state.lock().unwrap().turn.is_some())
+    }
+
+    fn spend(
+        &self,
+        change: impl FnOnce(&mut Spending) -> Result<(), String>,
+    ) -> Result<Spending, ApiError> {
+        let _held = self.spending.lock().unwrap();
+        let mut s = Spending::load(&self.paths)?;
+        change(&mut s).map_err(ApiError::bad)?;
+        s.save(&self.paths)?;
+        Ok(s)
     }
 
     fn file(&self, id: &str) -> Option<PathBuf> {
@@ -419,8 +436,18 @@ async fn answer(
         chat.settle();
         chat.update(|l| {
             l.saved.usage += reply.usage;
-            ((), None)
+            let event = json!({ "type": "usage", "usage": l.saved.usage });
+            ((), Some(event))
         });
+        if reply.usage.cost > 0.0 {
+            let added = s.chats.spend(|sp| {
+                sp.add(to.provider, reply.usage.cost);
+                Ok(())
+            });
+            if let Err(e) = added {
+                tracing::error!("chat spending: {}", e.1);
+            }
+        }
         match reply.stop {
             Stop::Early(why) => return Err(why),
             Stop::Done => {
@@ -533,6 +560,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/chat/settings", get(get_settings).post(set_settings))
         .route("/api/chat/settings/{provider}", delete(forget))
         .route("/api/chat/models", get(get_models))
+        .route("/api/chat/spending", get(get_spending).post(set_credit))
         .route("/api/chats", get(list).post(create))
         .route("/api/chats/{id}", delete(remove))
         .route("/api/chats/{id}/messages", post(send))
@@ -579,6 +607,8 @@ async fn forget(State(s): State<AppState>, Path(provider): Path<Provider>) -> Ap
         settings.provider = None;
     }
     settings.save(&s.paths)?;
+    // The next key may be for another account.
+    s.chats.spend(|sp| sp.set_credit(provider, None))?;
     Ok(Json(settings.public()))
 }
 
@@ -592,6 +622,27 @@ fn active(s: &Shared) -> Result<Active, ApiError> {
 async fn get_models(State(s): State<AppState>) -> ApiResult {
     let models = llm::models(&active(&s)?).await.map_err(ApiError::bad)?;
     Ok(Json(json!({ "models": models })))
+}
+
+/// What the service in use has cost, and what is left.
+async fn get_spending(State(s): State<AppState>) -> ApiResult {
+    let to = active(&s)?;
+    let mut view = Spending::load(&s.paths)?.view(to.provider);
+    if spending::is_openrouter(&to) {
+        view["service"] = spending::openrouter(&to).await.map_err(ApiError::bad)?;
+    }
+    Ok(Json(view))
+}
+
+#[derive(Deserialize)]
+struct CreditBody {
+    provider: Provider,
+    amount: Option<f64>,
+}
+
+async fn set_credit(State(s): State<AppState>, Json(b): Json<CreditBody>) -> ApiResult {
+    let all = s.chats.spend(|sp| sp.set_credit(b.provider, b.amount))?;
+    Ok(Json(all.view(b.provider)))
 }
 
 async fn list(State(s): State<AppState>) -> ApiResult {
