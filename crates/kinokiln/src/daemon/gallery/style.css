@@ -134,7 +134,7 @@ input[type="search"], input:not([type]), .title-input {
 .pressure-warn, .pressure-critical { color: var(--ink); }
 .sys-loaded { overflow-wrap: anywhere; }
 
-.main { min-width: 0; padding: 0 22px 96px; }
+.main { min-width: 0; padding: 0 22px 128px; }
 .topbar {
   position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px;
   margin: 0 -22px; padding: 10px 22px;
@@ -286,24 +286,25 @@ input[type="range"] { width: 96px; accent-color: var(--accent); }
   position: fixed; z-index: 7; bottom: 18px; left: calc(var(--side-w) + (100vw - var(--side-w)) / 2); transform: translateX(-50%);
   display: flex; align-items: center; gap: 8px; margin: 0; padding: 7px 7px 7px 14px;
   width: min(620px, calc(100vw - var(--side-w) - 44px));
-  background: color-mix(in srgb, var(--panel) 58%, transparent); backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow);
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--ink) 24%, transparent); border-radius: 16px; box-shadow: var(--shadow);
 }
 .ask:focus-within { border-color: var(--accent); }
 .ask input::placeholder { color: var(--ink); opacity: 0.72; }
-/* While writing in it, the library behind steps back. A click there only leaves the box. */
+/* A translucent strip under the box, so that it stands out from the media scrolling behind.
+   Its top edge fades out: it is not a footer, and clicks go through it. */
 body::after {
-  content: ""; position: fixed; z-index: 6; inset: 0; pointer-events: none; opacity: 0;
-  background: color-mix(in srgb, var(--bg) 55%, transparent); backdrop-filter: blur(5px);
-  transition: opacity 0.22s var(--ease);
+  content: ""; position: fixed; z-index: 6; left: var(--side-w); right: 0; bottom: 0; height: 112px; pointer-events: none;
+  background: color-mix(in srgb, var(--bg) 72%, transparent); backdrop-filter: blur(14px);
+  mask-image: linear-gradient(to top, #000 72%, transparent);
 }
-body:has(.ask input:focus)::after { opacity: 1; pointer-events: auto; }
+.with-chat::after, body:has(.selbar:not([hidden]))::after { display: none; }
 .ask .ico { color: var(--accent); }
 .ask input:not([type]) { flex: 1; min-width: 0; border: 0; background: none; padding: 8px 2px; font-size: 15px; outline: none; }
 .ask button { padding: 8px 18px; border-radius: 10px; }
 .with-chat .ask, body:has(.selbar:not([hidden])) .ask { display: none; }
 @media (min-width: 1180px) { .with-activity .ask { left: calc(var(--side-w) + (100vw - var(--side-w) - 410px) / 2); width: min(620px, calc(100vw - var(--side-w) - 454px)); } }
-@media (max-width: 1179px) { .with-activity .ask { display: none; } }
+@media (max-width: 1179px) { .with-activity .ask, .with-activity::after { display: none; } }
 
 .chat { width: min(440px, calc(100vw - 20px)); }
 .chat .drawer-head { gap: 2px; }
@@ -462,8 +463,9 @@ summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   }
   .side-open .side { transform: none; }
   .scrim { position: fixed; z-index: 10; inset: 0; background: rgb(0 0 0 / 0.4); }
-  .main { padding: 0 14px 110px; }
+  .main { padding: 0 14px 128px; }
   .ask { left: 50%; width: calc(100vw - 28px); }
+  body::after { left: 0; }
   .topbar { margin: 0 -14px; padding: 10px 14px; }
   .now-stage { display: none; }
   dialog { height: fit-content; }
@@ -478,7 +480,7 @@ summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .spin { animation: none; border-top-color: var(--accent); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  body::after { background: color-mix(in srgb, var(--bg) 80%, transparent); backdrop-filter: none; }
+  body::after { background: var(--bg); backdrop-filter: none; }
   .topbar, .drawer, .ask, .selbar, .toast { background: var(--panel); backdrop-filter: none; }
 }
 @media (prefers-contrast: more) {
