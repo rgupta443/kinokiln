@@ -1,8 +1,10 @@
 # Changelog
 
-What was added, and when. Nothing has been released yet: the first release will be 0.1.0.
+What was added, and when.
 
-## Unreleased
+## 0.1.0 (28 December 2026)
+
+The first public release. How it came together:
 
 ### 28 December 2026
 - **Chat in the studio page**, for people without a coding agent: with your own Claude or OpenAI
