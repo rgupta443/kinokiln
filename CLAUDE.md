@@ -87,7 +87,8 @@ interface through the `kinokiln` MCP server.
     throwaway profile and speaks the DevTools protocol over a pipe; `mod.rs` captures
     frames on several pages, averages captures into motion blur and feeds ffmpeg;
     `kit.js` is the helper library (`K`) injected into every scene, and is documented in
-    the `kinokiln-motion` skill: change them together.
+    the `kinokiln-motion` skill; `blocks.js` is the ready-made blocks (`B`: titles, charts,
+    captions, frames, transitions) on top of it: change them and the skill together.
 - `engines/` - Python (uv, 3.12) model workers. `manifest/*.toml` declares each engine;
   `src/kinokiln_worker/engines/*.py` implements it. Engines whose dependencies clash with
   the shared environment get their own uv project in `engines/envs/<name>` (manifest

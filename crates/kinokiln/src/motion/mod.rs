@@ -22,9 +22,10 @@ use tokio::sync::{Semaphore, mpsc};
 
 use chrome::{Browser, Page};
 
-/// The helpers every scene gets as `K` (easing, springs, word reveals, pointer paths,
-/// scenes): run in the page before its own scripts.
-pub const KIT: &str = include_str!("kit.js");
+/// What every scene gets, run in the page before its own scripts: the helpers `K` (easing,
+/// springs, word reveals, pointer paths, scenes) and the ready-made blocks `B` (titles,
+/// charts, captions, frames, transitions).
+pub const KIT: &str = concat!(include_str!("kit.js"), "\n", include_str!("blocks.js"));
 
 /// The longest film one render will make; longer ones are rendered in parts.
 pub const MAX_DURATION_S: f64 = 600.0;

@@ -2,11 +2,15 @@
 
 What was added, and when.
 
-## 0.1.0 (28 December 2026)
+## Unreleased
 
-The first public release. How it came together:
+What will be 0.1.0, the first public release. How it is coming together:
 
 ### 28 December 2026
+- **Ready-made blocks for motion graphics**: titles, lower thirds, bar, line and ring charts, big
+  numbers, steps, captions, phone and browser frames, transitions and logo endings, for
+  wide, square and vertical films. Four looks to start from; every font, colour, size and corner
+  can be changed, for the film or for one block.
 - **Chat in the studio page**, for people without a coding agent: with your own Claude or OpenAI
   API key, a local model, or any service that speaks OpenAI's format. It shows about what it has
   cost, and counts down the credit you enter.
