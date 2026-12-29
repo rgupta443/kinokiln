@@ -2,19 +2,26 @@
 
 # Kinokiln
 
-A local generative media studio for Apple Silicon, driven by Claude Code. You ask Claude
-for images, video clips, voice-overs and music, and finished edits made from them; Kinokiln
-runs the models on your Mac's GPU and keeps everything in a searchable library with a live
-gallery. It is a standard MCP server, so [other AI agents](#other-ai-agents) on the same Mac, such
-as Codex, Cursor or LM Studio, can use it too. Without any agent, use the
-[chat in the studio page](#chat-in-the-studio) with your own API key or a local model.
+A local AI film studio for Macs with Apple Silicon, driven by the AI you choose. Ask for images,
+video clips, voice-overs, music or a finished film in plain words: the AI plans the work, and
+Kinokiln makes everything on your Mac's GPU and keeps it in a searchable library with a live
+gallery.
+
+Use it with whichever AI you like:
+
+| Your AI | How |
+|---|---|
+| **A coding agent**: Claude Code, Codex, VS Code (Copilot), Cursor and others | Kinokiln is a standard MCP server: [connect your agent](#other-ai-agents) |
+| **Claude or OpenAI, with an API key** | The [chat in the studio page](#chat-in-the-studio); no agent needed |
+| **A local model**: LM Studio, Ollama | The same chat, with no key and no cost |
 
 ```
-Claude Code ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln serve (daemon) ──NDJSON──▶ Python model workers (MLX)
-                                                   │
-                                                   ├─ job queue + SQLite (~/Kinokiln/kinokiln.db)
-                                                   ├─ asset library (~/Kinokiln/assets)
-                                                   └─ gallery  http://127.0.0.1:7788/
+Your AI agent ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln serve (daemon) ──NDJSON──▶ Python model workers (MLX)
+                                                     │
+Chat in the studio page ─────────────────────────────┤
+                                                     ├─ job queue + SQLite (~/Kinokiln/kinokiln.db)
+                                                     ├─ asset library (~/Kinokiln/assets)
+                                                     └─ gallery  http://127.0.0.1:7788/
 ```
 
 - **Rust** (`crates/kinokiln`): the MCP server, daemon, scheduler, worker supervisor, asset
@@ -25,26 +32,11 @@ Claude Code ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln s
 
 ## Samples
 
-Made with Kinokiln on one Mac. The previews are silent: click one to watch it with sound.
+Made with Kinokiln on one Mac. Press play for the sound.
 
-<table>
-  <tr>
-    <td rowspan="2" align="center">
-      <a href="https://github.com/user-attachments/assets/91ef54c7-83c4-4b4f-bc51-8bd949a5ef24"><img src="assets/demos/snail-reel.webp" width="270" alt="A snail in a delivery cap sets off with a pizza and arrives 212 days later"></a><br>
-      <b>Reel</b>: 30 Minutes or It's Free, 19 s
-    </td>
-    <td align="center">
-      <a href="https://github.com/user-attachments/assets/b088c8cc-9212-4621-b5d6-e88b6379365b"><img src="assets/demos/soda-ad.webp" width="420" alt="An advert for a blood orange soda: juice, a cold can, a splash and a sunset"></a><br>
-      <b>Ad</b>: Ember &amp; Rind, a made-up soda, 18 s
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <a href="https://github.com/user-attachments/assets/9e3c6e99-1bb3-457f-9654-e8a7c9b7d2cd"><img src="assets/demos/product-demo.webp" width="420" alt="Kinokiln itself: an idea becomes a plan, is approved, and turns into the finished reel"></a><br>
-      <b>Product demo</b>: Kinokiln itself, 20 s
-    </td>
-  </tr>
-</table>
+**Reel**: 30 Minutes or It's Free, 19 s
+
+https://github.com/user-attachments/assets/91ef54c7-83c4-4b4f-bc51-8bd949a5ef24
 
 The pictures, clips, voices and music are AI-generated. The product demo is motion graphics: it
 redraws the studio page and shortens the waiting. The reel took 36 minutes of machine time.
@@ -63,7 +55,7 @@ gallery can show every image of that character. Up to two or three characters pe
 A character can also have a saved voice (a preset, a described voice or a recorded
 sample) that `speech_generate` uses.
 
-**Audio.** Claude cannot hear, so audio results come with a waveform preview and a
+**Audio.** The AI cannot hear, so audio results come with a waveform preview and a
 loudness measurement, and `audio_transcribe` (Whisper) lets it check what was actually
 said or sung, in generated speech or in a video clip's soundtrack.
 
@@ -176,7 +168,7 @@ Peaks for Z-Image, FLUX.2 klein, LTX-2.3, Qwen3-TTS and ACE-Step are the worker'
 macOS counts it (what a job's `peak_memory_gb` reports); the others are still MLX's own
 count, which runs a few GB lower. Models load from their saved 8-bit copies in about 2 s. bf16 is slower here (9.8 s per
 Z-Image step, 33.6 GB peak) and 4-bit is slower still, so 8-bit is the default.
-`kinokiln pull <engine>` (or `engines_pull` from Claude Code) installs an engine.
+`kinokiln pull <engine>` (or `engines_pull` from your agent) installs an engine.
 ACE-Step pins an older `transformers`, so it runs in its own Python environment
 (`engines/envs/acestep`), created when it is first installed.
 
@@ -273,13 +265,19 @@ ffmpeg -version | head -1
 
 You should see a version of each.
 
-### Step 4. Claude Code
+### Step 4. Your AI
 
-To use only another agent, or the [chat in the studio page](#chat-in-the-studio), skip this step;
-setup then notes that Claude Code was not found, which is fine. Connect another agent after step 7,
-as in [Other AI agents](#other-ai-agents).
+Choose what will drive Kinokiln. You can use more than one, and change your mind later.
 
-Install [Claude Code](https://claude.com/claude-code) and sign in, then check:
+- **Claude Code:** install it now, as below; step 5 then connects it for you.
+- **Codex, Cursor, VS Code, LM Studio or another agent:** go on to step 5, and connect it after
+  step 7, as in [Other AI agents](#other-ai-agents).
+- **No agent:** go on to step 5. The [chat in the studio page](#chat-in-the-studio) works with a
+  Claude or OpenAI key, or a local model.
+
+Without Claude Code, setup notes that it was not found, which is fine.
+
+For Claude Code: install [Claude Code](https://claude.com/claude-code) and sign in, then check:
 
 ```bash
 claude --version
@@ -298,8 +296,9 @@ curl -fsSL https://github.com/rgupta443/kinokiln/releases/latest/download/instal
 ```
 
 This downloads the program into `~/Kinokiln/app`, creates its Python environment and the
-`kinokiln` command, and connects Claude Code. You should see `Command ready` (or `Command linked`
-with a line to run), `Claude Code skills linked` and `Claude Code connected`.
+`kinokiln` command, and connects Claude Code if you have it. You should see `Command ready` (or
+`Command linked` with a line to run), `Claude Code skills linked` (the guides, which other agents
+use too) and, if you have Claude Code, `Claude Code connected`.
 
 ### Step 6. The models
 
@@ -337,12 +336,9 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
 
 ### Step 8. Make something
 
-Without Claude Code, open <http://127.0.0.1:7788/> and ask in the box at the bottom (see
-[Chat in the studio](#chat-in-the-studio)). With it, start a **new** session (one that was already open does not have the tools):
-
-```bash
-claude
-```
+Open your AI: a **new** session in Claude Code, Codex or your other agent (one that was already
+open does not have the tools), or the studio page at <http://127.0.0.1:7788/>, where you write in the
+box at the bottom (see [Chat in the studio](#chat-in-the-studio)).
 
 Ask for a picture first:
 
@@ -355,7 +351,7 @@ It should appear in the studio in about a minute. Then try a clip:
 ### More models
 
 These are optional and not in the suggested set, so `kinokiln doctor` lists them as not installed
-until you add them. Install one with its name, or ask Claude to:
+until you add them. Install one with its name, or ask your AI to:
 
 ```bash
 kinokiln pull musetalk
@@ -424,7 +420,7 @@ If the page does not open, for example after restarting the Mac, start the studi
 `kinokiln start` (a coding agent does this by itself).
 
 - Say what you want in plain words. Results appear in the chat and in the library, with the
-  progress of whatever is being made. The chat can do everything Claude Code can do with Kinokiln.
+  progress of whatever is being made. The chat can do everything a coding agent can do with Kinokiln.
 - It goes on working if you close the page. **Stop** ends the reply and cancels what it is making.
 - To start from something you made, open it and choose **Change it** or another
   next step. To use a file from
