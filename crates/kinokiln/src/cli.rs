@@ -14,7 +14,7 @@ use crate::paths::Paths;
 #[command(
     name = "kinokiln",
     version,
-    about = "Local generative media studio driven by Claude Code"
+    about = "Local AI film studio, driven by the AI you choose"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -25,7 +25,7 @@ struct Cli {
 enum Cmd {
     /// Run the daemon in the foreground.
     Serve,
-    /// Run the MCP server on stdio (Claude Code launches this).
+    /// Run the MCP server on stdio (your AI app launches this).
     Mcp,
     /// Start the daemon in the background if it is not running.
     Start,
@@ -45,10 +45,18 @@ enum Cmd {
         /// separated by commas.
         #[arg(long)]
         models: Option<String>,
-        /// Also add the `kinokiln` command and make Kinokiln available in every Claude Code
-        /// session on this Mac.
-        #[arg(long)]
+        /// Also add the `kinokiln` command and connect the AI apps on this Mac. Asks which,
+        /// unless they are named: `all`, `none`, or ids separated by commas (claude-code, codex,
+        /// vscode, cursor, claude-desktop, lm-studio).
+        #[arg(long, value_name = "APPS", num_args = 0..=1, default_missing_value = "ask",
+              overrides_with = "connect")]
+        connect: Option<String>,
+        /// The same as `--connect claude-code`.
+        #[arg(long, hide = true, conflicts_with = "connect")]
         claude: bool,
+        /// Remove the command, the entries in AI apps and the skills, and do nothing else.
+        #[arg(long, conflicts_with_all = ["connect", "claude", "models"])]
+        disconnect: bool,
     },
     /// Download and install an engine's weights.
     Pull {
@@ -94,7 +102,18 @@ pub fn run() -> anyhow::Result<()> {
                 Ok(())
             }
             Cmd::Doctor => doctor(&paths).await,
-            Cmd::Setup { models, claude } => setup(&paths, models.as_deref(), claude).await,
+            Cmd::Setup {
+                disconnect: true, ..
+            } => crate::setup::disconnect(&paths).await,
+            Cmd::Setup {
+                models,
+                connect,
+                claude,
+                ..
+            } => {
+                let connect = connect.or(claude.then(|| "claude-code".into()));
+                setup(&paths, models.as_deref(), connect.as_deref()).await
+            }
             Cmd::Pull { engine } => pull(&paths, &engine).await,
             Cmd::Smoke { engine, prompt } => smoke(&paths, &engine, &prompt).await,
         }
@@ -143,7 +162,7 @@ fn separate_envs(paths: &Paths) -> Vec<String> {
     envs
 }
 
-async fn setup(paths: &Paths, models: Option<&str>, claude: bool) -> anyhow::Result<()> {
+async fn setup(paths: &Paths, models: Option<&str>, connect: Option<&str>) -> anyhow::Result<()> {
     let cfg = Config::load_or_init(&paths.config())?;
     let mut projects = vec![(None, paths.engines_dir())];
     // The others are created with the first engine that needs them; here they are updated.
@@ -167,8 +186,8 @@ async fn setup(paths: &Paths, models: Option<&str>, claude: bool) -> anyhow::Res
             paths.env_python(env.as_deref()).display()
         );
     }
-    if claude {
-        crate::setup::connect_claude(paths).await?;
+    if let Some(apps) = connect {
+        crate::setup::connect(paths, Some(apps).filter(|a| *a != "ask")).await?;
     }
     let ids = crate::setup::choose_models(paths, &cfg, models)?;
     crate::setup::check_space(paths, &ids)?;
@@ -259,6 +278,12 @@ async fn doctor(paths: &Paths) -> anyhow::Result<()> {
             "note no yt-dlp: needed only to study a reel or video by its link (video_study); \
              install it with `brew install yt-dlp`"
         );
+    }
+    match crate::setup::connected().as_slice() {
+        [] => println!(
+            "note no AI app is connected: run `kinokiln setup --connect`, or use the chat in the studio page"
+        ),
+        apps => println!("ok   connected to {}", apps.join(", ")),
     }
     match Registry::load(&paths.manifests_dir()) {
         Ok(reg) => {
