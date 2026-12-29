@@ -117,7 +117,7 @@ impl Paths {
     pub fn env_python(&self, env: Option<&str>) -> PathBuf {
         self.env_project(env).join(".venv/bin/python")
     }
-    /// Kinokiln's guides for agents (Claude Code skills).
+    /// Kinokiln's guides for agents (skills).
     pub fn skills(&self) -> PathBuf {
         self.repo.join(".claude/skills")
     }
