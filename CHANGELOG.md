@@ -2,9 +2,12 @@
 
 What was added, and when.
 
-## 0.1.0, 28 December 2026
+## 0.1.0, 30 December 2026
 
 The first public release. How it came together:
+
+### 30 December 2026
+- Three sample films in the README: a reel, an ad and a product demo.
 
 ### 28 December 2026
 - **A plan to approve before a film is made**: the agent researches, writes the script shot by
