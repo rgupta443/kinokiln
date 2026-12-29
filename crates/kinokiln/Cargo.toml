@@ -1,6 +1,6 @@
 [package]
 name = "kinokiln"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/rgupta443/kinokiln"
@@ -28,6 +28,7 @@ sha2 = "0.11.2"
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-stream = { version = "0.1.19", features = ["sync"] }
 toml = "1.2.3"
+toml_edit = "0.25.22"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 ttf-parser = "0.25.1"

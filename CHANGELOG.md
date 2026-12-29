@@ -2,6 +2,13 @@
 
 What was added, and when.
 
+## 0.1.1, 30 December 2026
+
+- **Setup connects the AI apps you use**, not only Claude Code: it finds Codex, VS Code, Cursor,
+  Claude Desktop and LM Studio too, and asks which to connect. `kinokiln setup --connect` asks
+  again, `--disconnect` undoes it, and `kinokiln doctor` shows what is connected. Now nothing is
+  connected without asking, Claude Code included; what was connected before stays so.
+
 ## 0.1.0, 30 December 2026
 
 The first public release. How it came together:

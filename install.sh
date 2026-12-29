@@ -4,7 +4,7 @@
 #   install.sh               install, or update an existing installation
 #   install.sh --uninstall   remove the program (your films and models stay)
 #
-# Options for `kinokiln setup` can follow, for example: install.sh --models none
+# Options for `kinokiln setup` can follow, for example: install.sh --connect all --models none
 #
 # The program goes to ~/Kinokiln/app and is linked as ~/.local/bin/kinokiln. KINOKILN_URL installs
 # another archive (a file:// address works).
@@ -13,7 +13,6 @@ set -euo pipefail
 KINOKILN_HOME=${KINOKILN_HOME:-$HOME/Kinokiln}
 URL=${KINOKILN_URL:-https://github.com/rgupta443/kinokiln/releases/latest/download/kinokiln-macos-arm64.tar.gz}
 APP=$KINOKILN_HOME/app
-LINK=$HOME/.local/bin/kinokiln
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'Kinokiln was not installed: %s\n' "$*" >&2; exit 1; }
@@ -28,14 +27,9 @@ find_tool() {
 }
 
 uninstall() {
-  local skill claude
   if [ ! -x "$APP/bin/kinokiln" ]; then say "Kinokiln is not installed in $APP."; exit 0; fi
   "$APP/bin/kinokiln" stop || die "it is busy; wait for its jobs to finish, or run: $APP/bin/kinokiln stop --force"
-  if claude=$(find_tool claude); then "$claude" mcp remove --scope user kinokiln >/dev/null 2>&1 || true; fi
-  for skill in "$HOME"/.claude/skills/*; do
-    case "$(readlink "$skill" || true)" in "$APP"/*) rm "$skill" ;; esac
-  done
-  case "$(readlink "$LINK" || true)" in "$APP"/*) rm "$LINK" ;; esac
+  "$APP/bin/kinokiln" setup --disconnect
   rm -rf "$APP"
   say "Kinokiln is removed. Your films, projects and models are still in $KINOKILN_HOME."
 }
@@ -79,9 +73,10 @@ install() {
   say "Setting up Python"
   # The questions need the keyboard, which is not standard input in `curl ... | bash`.
   if [ ! -t 0 ] && { : < /dev/tty; } 2>/dev/null; then exec 3</dev/tty; else exec 3<&0; fi
-  "$APP/bin/kinokiln" setup --claude "$@" <&3
+  "$APP/bin/kinokiln" setup --connect "$@" <&3
   say ""
-  say "Kinokiln is installed. Start a new Claude Code session and ask for an image or a film."
+  say "Kinokiln is installed. Start a new session in your AI app and ask for an image or a film."
+  say "Or, without one, run: kinokiln start, and use the chat in the page it names."
 }
 
 if [ "${1:-}" = --uninstall ]; then uninstall; else install "$@"; fi
