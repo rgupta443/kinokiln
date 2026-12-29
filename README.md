@@ -34,9 +34,33 @@ Chat in the studio page ──────────────────�
 
 Made with Kinokiln on one Mac. Press play for the sound.
 
+<table>
+<tr>
+<td rowspan="2" width="36%">
+
 **Reel**: 30 Minutes or It's Free, 19 s
 
 https://github.com/user-attachments/assets/91ef54c7-83c4-4b4f-bc51-8bd949a5ef24
+
+</td>
+<td width="64%">
+
+**Ad**: Ember & Rind, a made-up soda, 18 s
+
+https://github.com/user-attachments/assets/e5056564-c827-4a21-a76b-a7f3155248de
+
+</td>
+</tr>
+<tr>
+<td>
+
+**Product demo**: Kinokiln itself, 20 s
+
+https://github.com/user-attachments/assets/22ec693b-8158-4870-9266-d1014d699aa7
+
+</td>
+</tr>
+</table>
 
 The pictures, clips, voices and music are AI-generated. The product demo is motion graphics: it
 redraws the studio page and shortens the waiting. The reel took 36 minutes of machine time.
