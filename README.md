@@ -299,8 +299,6 @@ Choose what will drive Kinokiln. You can use more than one, and change your mind
 - **No agent:** go on to step 5. The [chat in the studio page](#chat-in-the-studio) works with a
   Claude or OpenAI key, or a local model.
 
-Without Claude Code, setup notes that it was not found, which is fine.
-
 For Claude Code: install [Claude Code](https://claude.com/claude-code) and sign in, then check:
 
 ```bash
@@ -319,10 +317,19 @@ This installs the ready-made program. To build it yourself instead, follow
 curl -fsSL https://github.com/rgupta443/kinokiln/releases/latest/download/install.sh | bash
 ```
 
-This downloads the program into `~/Kinokiln/app`, creates its Python environment and the
-`kinokiln` command, and connects Claude Code if you have it. You should see `Command ready` (or
-`Command linked` with a line to run), `Claude Code skills linked` (the guides, which other agents
-use too) and, if you have Claude Code, `Claude Code connected`.
+This downloads the program into `~/Kinokiln/app`, creates its Python environment, and adds the
+`kinokiln` command and the skills: guides that teach your AI to make good pictures and films. You
+should see `Command ready`, or `Command linked` with a line to run.
+
+What happens next depends on your AI:
+
+| Your AI | Connecting it |
+|---|---|
+| Codex, VS Code (Copilot), Cursor, LM Studio or another agent | One command or setting, after step 7: see [Other AI agents](#other-ai-agents) |
+| Claude Code | Done for you: you should see `Claude Code connected` |
+| The chat in the studio page | Nothing to connect; choose a service or a local model when you [first open it](#chat-in-the-studio) |
+
+Setup mentions Claude Code even if you use something else. A note that it was not found is fine.
 
 ### Step 6. The models
 
@@ -557,10 +564,11 @@ later (`rustc --version` shows yours). Then, in place of step 5:
 git clone https://github.com/rgupta443/kinokiln.git
 cd kinokiln
 cargo build --release
-target/release/kinokiln setup --claude   # Python environment, `kinokiln` command, Claude Code, models
+target/release/kinokiln setup --claude   # Python environment, `kinokiln` command, skills, models
 ```
 
-Setup asks which models to download, as in step 6. Go on from there. `kinokiln smoke` makes a test
+Use `--claude` whichever AI you have: it adds the command and the skills, and connects Claude Code
+only if it is installed. Setup asks which models to download, as in step 6. Go on from there. `kinokiln smoke` makes a test
 image without any model, to check the program alone.
 
 Keep the folder: the program runs from it. If `kinokiln` is not found, run the line that setup
@@ -578,7 +586,7 @@ To remove the program:
 
 ```bash
 kinokiln stop
-claude mcp remove --scope user kinokiln
+claude mcp remove --scope user kinokiln   # only if you use Claude Code
 rm ~/.claude/skills/kinokiln-* ~/.local/bin/kinokiln
 ```
 
