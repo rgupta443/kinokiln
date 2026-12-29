@@ -32,7 +32,7 @@ Chat in the studio page ──────────────────�
 
 ## Samples
 
-Made with Kinokiln on one Mac. Press play for the sound.
+Made with Kinokiln on one Mac. GitHub starts videos muted: press play, then the speaker for sound.
 
 <table>
 <tr>
