@@ -1,15 +1,15 @@
 //! `kinokiln setup`: the Python environment, the models this Mac can run, and the connection
-//! to Claude Code. Every step can be run again.
+//! to the AI apps on it. Every step can be run again.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 
+use crate::agents::{self, Agent};
 use crate::config::Config;
 use crate::engines::{EngineSpec, Registry};
 use crate::paths::Paths;
-use crate::video::tool;
 
 /// What a first film needs, in the order it is used.
 const STARTER_TASKS: [&str; 6] = ["t2i", "edit", "t2v", "tts", "music", "transcribe"];
@@ -185,11 +185,11 @@ fn free_gb(dir: &Path) -> Option<f64> {
         .then(|| st.f_bavail as f64 * st.f_frsize as f64 / 1e9)
 }
 
-/// Make Kinokiln available everywhere on this Mac: the `kinokiln` command, and in every Claude
-/// Code session the MCP server and the skills (as links into this installation).
-pub async fn connect_claude(paths: &Paths) -> anyhow::Result<()> {
-    let home = std::env::var_os("HOME").context("HOME is not set")?;
-    let home = PathBuf::from(home);
+/// Add the `kinokiln` command, and connect the AI apps on this Mac. Those connected before are
+/// pointed at this program. `asked` names others to connect (`all`, `none` or ids); without it,
+/// ask when there is someone to ask, and otherwise connect nothing new.
+pub async fn connect(paths: &Paths, asked: Option<&str>) -> anyhow::Result<()> {
+    let home = user_home()?;
     let exe = std::env::current_exe()?.canonicalize()?;
     let command = home.join(".local/bin/kinokiln");
     if !link_command(&exe, &command)? {
@@ -206,38 +206,110 @@ pub async fn connect_claude(paths: &Paths) -> anyhow::Result<()> {
             command.display()
         );
     }
-    let (linked, kept) = link_skills(&paths.skills(), &home.join(".claude/skills"))?;
-    println!("Claude Code skills linked: {linked}");
-    for name in kept {
-        println!("note ~/.claude/skills/{name} is not Kinokiln's; left as it is");
-    }
-    let claude = |args: Vec<std::ffi::OsString>| {
-        let mut c = tokio::process::Command::new(tool("claude"));
-        c.args(args).stdin(std::process::Stdio::null());
-        c
+
+    let found = agents::ALL.into_iter().filter(|a| a.found(&home));
+    let (before, new): (Vec<Agent>, Vec<Agent>) =
+        found.partition(|a| a.connected_to(&home).is_some());
+    let chosen = match asked {
+        Some(answer) => agents::parse(answer, &new)?,
+        None => choose_agents(&before, &new)?,
     };
-    let words = |s: &str| s.split(' ').map(Into::into).collect::<Vec<_>>();
-    // Replaces the entry of an earlier installation; there may be none.
-    let removed = claude(words("mcp remove --scope user kinokiln"))
-        .output()
-        .await;
-    if removed.is_err() {
-        println!(
-            "note Claude Code was not found. Once it is installed, run `kinokiln setup --claude`"
-        );
-        return Ok(());
+    let mut chosen: Vec<Agent> = chosen.into_iter().filter(|a| !before.contains(a)).collect();
+    chosen.retain(|a| {
+        let here = new.contains(a);
+        if !here {
+            let (name, id) = (a.name(), a.id());
+            println!(
+                "note {name} was not found. Once it is installed and has been opened, run `kinokiln setup --connect {id}`"
+            );
+        }
+        here
+    });
+    let mut kept = vec![];
+    for agent in before.into_iter().chain(chosen) {
+        match agent.connect(&home, &exe, &paths.skills()).await {
+            Ok(names) => {
+                println!("Connected: {}", agent.name());
+                kept.extend(names);
+            }
+            Err(e) => println!(
+                "note {} could not be connected: {e:#}. By hand: https://github.com/rgupta443/kinokiln#other-ai-agents",
+                agent.name()
+            ),
+        }
     }
-    let mut add = words("mcp add --scope user kinokiln --");
-    add.extend([exe.into_os_string(), "mcp".into()]);
-    let out = claude(add).output().await?;
-    if !out.status.success() {
-        bail!(
-            "`claude mcp add` failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+    kept.sort();
+    kept.dedup();
+    for skill in kept {
+        println!("note {skill} is not Kinokiln's; left as it is");
     }
-    println!("Claude Code connected: the kinokiln tools load in new sessions");
     Ok(())
+}
+
+fn choose_agents(before: &[Agent], new: &[Agent]) -> anyhow::Result<Vec<Agent>> {
+    if new.is_empty() {
+        if before.is_empty() {
+            println!(
+                "No AI app was found to connect. The chat in the studio page needs none; for an app you install later, run `kinokiln setup --connect`"
+            );
+        }
+        return Ok(vec![]);
+    }
+    println!("\nAI apps on this Mac that can use Kinokiln:\n");
+    for a in new {
+        println!("  {:<16} {}", a.id(), a.name());
+    }
+    if !std::io::stdin().is_terminal() {
+        println!("\nConnect them with `kinokiln setup --connect all`, or name the ones you want.");
+        return Ok(vec![]);
+    }
+    println!("\nConnecting adds one entry, kinokiln, to the app's own settings.");
+    loop {
+        print!("Connect them? [yes / no / names from the list] ");
+        std::io::stdout().flush()?;
+        let mut line = String::new();
+        if std::io::stdin().lock().read_line(&mut line)? == 0 {
+            return Ok(vec![]);
+        }
+        match agents::parse(&line, new) {
+            Ok(chosen) => return Ok(chosen),
+            Err(e) => println!("{e}"),
+        }
+    }
+}
+
+/// Undo [`connect`]: remove what starts or points at this program, and nothing else.
+pub async fn disconnect(paths: &Paths) -> anyhow::Result<()> {
+    let home = user_home()?;
+    let exe = std::env::current_exe()?.canonicalize()?;
+    for agent in agents::ALL {
+        match agent.disconnect(&home, &exe).await {
+            Ok(true) => println!("Disconnected: {}", agent.name()),
+            Ok(false) => {}
+            Err(e) => println!("note {} is still connected: {e:#}", agent.name()),
+        }
+    }
+    agents::unlink_skills(&home, &paths.skills())?;
+    let command = home.join(".local/bin/kinokiln");
+    if command.is_symlink() && command.canonicalize().is_ok_and(|c| c == exe) {
+        std::fs::remove_file(command)?;
+    }
+    Ok(())
+}
+
+/// The names of the AI apps that are connected to a Kinokiln.
+pub fn connected() -> Vec<&'static str> {
+    let Ok(home) = user_home() else {
+        return vec![];
+    };
+    let on = agents::ALL
+        .into_iter()
+        .filter(|a| a.connected_to(&home).is_some());
+    on.map(Agent::name).collect()
+}
+
+fn user_home() -> anyhow::Result<PathBuf> {
+    Ok(std::env::var_os("HOME").context("HOME is not set")?.into())
 }
 
 /// Link the `kinokiln` command to this program. An older link is replaced; a file that is not a
@@ -257,32 +329,6 @@ fn link_command(exe: &Path, link: &Path) -> anyhow::Result<bool> {
 
 fn on_path(dir: &Path) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d == dir))
-}
-
-/// Link every skill in `from` into `to`. Links are Kinokiln's to replace; anything else with the
-/// same name is the user's, and is returned instead.
-fn link_skills(from: &Path, to: &Path) -> anyhow::Result<(usize, Vec<String>)> {
-    std::fs::create_dir_all(to)?;
-    let (mut linked, mut kept) = (0, vec![]);
-    let skills = std::fs::read_dir(from).with_context(|| format!("reading {}", from.display()))?;
-    for skill in skills.filter_map(Result::ok) {
-        if !skill.path().join("SKILL.md").is_file() {
-            continue;
-        }
-        let link = to.join(skill.file_name());
-        match std::fs::symlink_metadata(&link) {
-            Ok(m) if m.is_symlink() => std::fs::remove_file(&link)?,
-            Ok(_) => {
-                kept.push(skill.file_name().to_string_lossy().into_owned());
-                continue;
-            }
-            Err(_) => {}
-        }
-        std::os::unix::fs::symlink(skill.path(), &link)?;
-        linked += 1;
-    }
-    kept.sort();
-    Ok((linked, kept))
 }
 
 #[cfg(test)]
@@ -366,30 +412,5 @@ mod tests {
         std::fs::write(&link, "mine").unwrap();
         assert!(!link_command(Path::new("/new/kinokiln"), &link).unwrap());
         assert_eq!(std::fs::read_to_string(&link).unwrap(), "mine");
-    }
-
-    #[test]
-    fn skills_are_linked_without_touching_the_users_own() {
-        let dir = tempfile::tempdir().unwrap();
-        let (from, to) = (dir.path().join("app"), dir.path().join("claude"));
-        for name in ["kinokiln-a", "kinokiln-b", "not-a-skill"] {
-            std::fs::create_dir_all(from.join(name)).unwrap();
-        }
-        for name in ["kinokiln-a", "kinokiln-b"] {
-            std::fs::write(from.join(name).join("SKILL.md"), "x").unwrap();
-        }
-        std::fs::create_dir_all(to.join("kinokiln-b")).unwrap();
-        std::fs::write(to.join("kinokiln-b/mine"), "keep").unwrap();
-        // A link left by an installation that is gone.
-        std::os::unix::fs::symlink("/gone/kinokiln-a", to.join("kinokiln-a")).unwrap();
-
-        let (linked, kept) = link_skills(&from, &to).unwrap();
-        assert_eq!((linked, kept), (1, vec!["kinokiln-b".to_string()]));
-        assert_eq!(
-            std::fs::read_link(to.join("kinokiln-a")).unwrap(),
-            from.join("kinokiln-a")
-        );
-        assert!(to.join("kinokiln-b/mine").exists());
-        assert!(!to.join("not-a-skill").exists());
     }
 }

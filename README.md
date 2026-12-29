@@ -11,7 +11,7 @@ Use it with whichever AI you like:
 
 | Your AI | How |
 |---|---|
-| **A coding agent**: Claude Code, Codex, VS Code (Copilot), Cursor and others | Kinokiln is a standard MCP server: [connect your agent](#other-ai-agents) |
+| **A coding agent**: Claude Code, Codex, VS Code (Copilot), Cursor and others | Setup finds and [connects it](#other-ai-agents), through the standard MCP protocol |
 | **Claude or OpenAI, with an API key** | The [chat in the studio page](#chat-in-the-studio); no agent needed |
 | **A local model**: LM Studio, Ollama | The same chat, with no key and no cost |
 
@@ -293,17 +293,10 @@ You should see a version of each.
 
 Choose what will drive Kinokiln. You can use more than one, and change your mind later.
 
-- **Claude Code:** install it now, as below; step 5 then connects it for you.
-- **Codex, Cursor, VS Code, LM Studio or another agent:** go on to step 5, and connect it after
-  step 7, as in [Other AI agents](#other-ai-agents).
-- **No agent:** go on to step 5. The [chat in the studio page](#chat-in-the-studio) works with a
+- **An app that uses tools:** Claude Code, Codex, VS Code (Copilot), Cursor, Claude Desktop or
+  LM Studio. Install it and open it once before step 5, which finds it and offers to connect it.
+- **No such app:** go on to step 5. The [chat in the studio page](#chat-in-the-studio) works with a
   Claude or OpenAI key, or a local model.
-
-For Claude Code: install [Claude Code](https://claude.com/claude-code) and sign in, then check:
-
-```bash
-claude --version
-```
 
 [Google Chrome](https://www.google.com/chrome/) is optional: Kinokiln uses it, in the
 background, to render motion graphics.
@@ -321,15 +314,19 @@ This downloads the program into `~/Kinokiln/app`, creates its Python environment
 `kinokiln` command and the skills: guides that teach your AI to make good pictures and films. You
 should see `Command ready`, or `Command linked` with a line to run.
 
-What happens next depends on your AI:
+Setup then lists the AI apps it finds on your Mac and asks:
 
-| Your AI | Connecting it |
-|---|---|
-| Codex, VS Code (Copilot), Cursor, LM Studio or another agent | One command or setting, after step 7: see [Other AI agents](#other-ai-agents) |
-| Claude Code | Done for you: you should see `Claude Code connected` |
-| The chat in the studio page | Nothing to connect; choose a service or a local model when you [first open it](#chat-in-the-studio) |
+```
+Connect them? [yes / no / names from the list]
+```
 
-Setup mentions Claude Code even if you use something else. A note that it was not found is fine.
+- `yes` connects them all; names, such as `codex cursor`, connect only those. You should see
+  `Connected:` and the name of each.
+- Connecting adds one entry, `kinokiln`, to the app's own settings, and changes nothing else there.
+- `no`, or just Return, connects nothing. Run `kinokiln setup --connect` at any time to be asked
+  again, for example after installing another app.
+
+If it finds none, you can still use the [chat in the studio page](#chat-in-the-studio).
 
 ### Step 6. The models
 
@@ -488,40 +485,21 @@ models, and small ones make more mistakes.
 
 ## Other AI agents
 
-Finish steps 1 to 7 first. Every agent below starts the same program, `kinokiln mcp`, and shares
-the same models, films and studio page. The agent must run on this Mac: a chat website or a cloud
-agent cannot reach Kinokiln.
-
-**Codex**
+`kinokiln setup --connect` connects Claude Code, Codex, VS Code (Copilot), Cursor, Claude Desktop and
+LM Studio, whichever it finds. To connect one without being asked, name it:
 
 ```bash
-codex mcp add kinokiln -- "$HOME/.local/bin/kinokiln" mcp
-mkdir -p ~/.agents/skills
-ln -sfn ~/.claude/skills/kinokiln-* ~/.agents/skills/
+kinokiln setup --connect codex --models none
 ```
 
-The last two lines give Codex Kinokiln's skills, the guides for making good pictures and films.
-Codex gives up on a tool after 60 seconds. To let it wait for a clip in one go, open
-`~/.codex/config.toml` and add the last line here:
+The names are `claude-code`, `codex`, `vscode`, `cursor`, `claude-desktop` and `lm-studio`. Then start
+a new session, or restart the app. `kinokiln doctor` shows what is connected.
 
-```toml
-[mcp_servers.kinokiln]
-command = "/Users/you/.local/bin/kinokiln"
-args = ["mcp"]
-tool_timeout_sec = 660
-```
+All of them start the same program, `kinokiln mcp`, and share the same models, films and studio
+page. The agent must run on this Mac: a chat website or a cloud agent cannot reach Kinokiln.
 
-Check with `codex mcp list`, then start a new Codex session.
-
-**VS Code (Copilot)**
-
-```bash
-code --add-mcp "{\"name\":\"kinokiln\",\"command\":\"$HOME/.local/bin/kinokiln\",\"args\":[\"mcp\"]}"
-```
-
-**Cursor, Claude Desktop and LM Studio**
-
-Print the settings with your own folder filled in:
+**By hand.** For any other agent that supports local (stdio) MCP servers, or if setup could not
+change an app's settings, print the entry with your own folder filled in:
 
 ```bash
 cat <<END
@@ -533,27 +511,32 @@ cat <<END
 END
 ```
 
-Put them in the agent's settings file, then restart it. If the file already has `mcpServers`, add
+Put it in the agent's settings file, then restart it. If the file already has `mcpServers`, add
 only the `kinokiln` line inside it.
 
 | Agent | Settings file |
 |---|---|
+| VS Code (Copilot) | `~/Library/Application Support/Code/User/mcp.json`, with `servers` in place of `mcpServers` |
 | Cursor | `~/.cursor/mcp.json` |
 | Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` |
 | LM Studio | In the app: Program tab, Install, Edit mcp.json |
 
-Most other agents that support local (stdio) MCP servers take the same command and arguments.
+**Skills.** Setup links Kinokiln's guides for making good pictures and films into `~/.claude/skills`
+for Claude Code, and into `~/.agents/skills` for Codex, VS Code and Cursor. Codex gives up on a tool
+after 60 seconds, so setup also raises that limit for Kinokiln (`tool_timeout_sec = 660` in
+`~/.codex/config.toml`), so that it can wait for a clip.
 
 **Local models** (LM Studio and others). Choose a model that can call tools. The list of
 Kinokiln's tools alone takes about 10,000 tokens, so give it a context of 32,000 or more. The
 model also shares the Mac's memory with Kinokiln's: on 36 GB, use a small one.
 
-**What has been tried.** Kinokiln is developed with Claude Code. Codex connects and finds all the
-tools and skills, and the VS Code command writes the right settings; making a film from start to
-finish has only been done with Claude Code. The others follow those agents' own documentation.
+**What has been tried.** Kinokiln is developed with Claude Code, and making a film from start to
+finish has only been done with it. Codex connects and finds the tools and skills. The settings for
+the others follow those apps' own formats, but they have not been tried in the apps.
 
-To disconnect Codex: `codex mcp remove kinokiln && rm ~/.agents/skills/kinokiln-*`. For the others,
-delete the `kinokiln` entry.
+To disconnect every app, run `kinokiln setup --disconnect`. It also removes the `kinokiln` command
+and the skills, so to connect again later, run `~/Kinokiln/app/bin/kinokiln setup --connect` (from
+source, `target/release/kinokiln setup --connect`).
 
 ## Build from source
 
@@ -564,11 +547,10 @@ later (`rustc --version` shows yours). Then, in place of step 5:
 git clone https://github.com/rgupta443/kinokiln.git
 cd kinokiln
 cargo build --release
-target/release/kinokiln setup --claude   # Python environment, `kinokiln` command, skills, models
+target/release/kinokiln setup --connect   # Python environment, `kinokiln` command, your AI apps, models
 ```
 
-Use `--claude` whichever AI you have: it adds the command and the skills, and connects Claude Code
-only if it is installed. Setup asks which models to download, as in step 6. Go on from there. `kinokiln smoke` makes a test
+Setup asks which AI apps to connect and which models to download, as in steps 5 and 6. Go on from there. `kinokiln smoke` makes a test
 image without any model, to check the program alone.
 
 Keep the folder: the program runs from it. If `kinokiln` is not found, run the line that setup
@@ -579,15 +561,14 @@ To update, or after changing the code:
 ```bash
 git pull
 cargo build --release
-target/release/kinokiln setup --claude
+target/release/kinokiln setup --connect
 ```
 
 To remove the program:
 
 ```bash
 kinokiln stop
-claude mcp remove --scope user kinokiln   # only if you use Claude Code
-rm ~/.claude/skills/kinokiln-* ~/.local/bin/kinokiln
+target/release/kinokiln setup --disconnect
 ```
 
 Then delete the source folder. Your films, projects and models stay in `~/Kinokiln`.

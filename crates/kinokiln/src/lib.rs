@@ -1,12 +1,13 @@
-//! Kinokiln: a local generative media studio driven by Claude Code.
+//! Kinokiln: a local generative media studio driven by the AI you choose.
 //!
 //! One binary, three roles:
 //! - `kinokiln serve`: the daemon (HTTP API, job queue, worker supervisor, library, gallery).
-//! - `kinokiln mcp`: the stdio MCP server Claude Code launches; a thin proxy to the daemon.
+//! - `kinokiln mcp`: the stdio MCP server that AI apps launch; a thin proxy to the daemon.
 //! - CLI helpers (`status`, `stop`, `doctor`, `smoke`).
 //!
 //! Model inference runs in Python worker processes (see `engines/`), one per loaded engine.
 
+pub mod agents;
 pub mod audio;
 pub mod cli;
 pub mod client;
