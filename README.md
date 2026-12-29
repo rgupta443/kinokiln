@@ -23,6 +23,32 @@ Claude Code ──stdio MCP──▶ kinokiln mcp ──HTTP──▶ kinokiln s
 - **Python** (`engines/`): one worker process per loaded model, so memory is returned to
   macOS when a model unloads and a crash only fails one job.
 
+## Samples
+
+Made with Kinokiln on one Mac. The previews are silent: click one to watch it with sound.
+
+<table>
+  <tr>
+    <td rowspan="2" align="center">
+      <a href="https://github.com/user-attachments/assets/91ef54c7-83c4-4b4f-bc51-8bd949a5ef24"><img src="assets/demos/snail-reel.webp" width="270" alt="A snail in a delivery cap sets off with a pizza and arrives 212 days later"></a><br>
+      <b>Reel</b>: 30 Minutes or It's Free, 19 s
+    </td>
+    <td align="center">
+      <a href="https://github.com/user-attachments/assets/b088c8cc-9212-4621-b5d6-e88b6379365b"><img src="assets/demos/soda-ad.webp" width="420" alt="An advert for a blood orange soda: juice, a cold can, a splash and a sunset"></a><br>
+      <b>Ad</b>: Ember &amp; Rind, a made-up soda, 18 s
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="https://github.com/user-attachments/assets/9e3c6e99-1bb3-457f-9654-e8a7c9b7d2cd"><img src="assets/demos/product-demo.webp" width="420" alt="Kinokiln itself: an idea becomes a plan, is approved, and turns into the finished reel"></a><br>
+      <b>Product demo</b>: Kinokiln itself, 20 s
+    </td>
+  </tr>
+</table>
+
+The pictures, clips, voices and music are AI-generated. The product demo is motion graphics: it
+redraws the studio page and shortens the waiting. The reel took 36 minutes of machine time.
+
 ## Status
 
 Image generation, editing, upscaling, background removal (milestones 0 and 1),
